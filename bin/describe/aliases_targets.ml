@@ -143,8 +143,9 @@ module Targets_cmd = struct
     | Under_directory_target _ -> []
     | Build { rules_here; _ } ->
       let file_targets =
-        Filename.Map.to_list_map rules_here.by_file_targets ~f:(fun fn _ ->
-          Filename.to_string fn)
+        Filename.Map.keys rules_here.by_file_targets
+        @ Filename.Map.keys rules_here.source_file_copies
+        |> List.map ~f:Filename.to_string
       in
       let dir_targets =
         Filename.Map.to_list_map rules_here.by_directory_targets ~f:(fun fn _ ->

@@ -171,6 +171,125 @@ type rule_execution_result =
   ; targets : Digest.t Targets.Produced.t
   }
 
+let remove_target_file path =
+  match Fpath.unlink (Path.Build.to_string path) with
+  | Success | Does_not_exist -> Ok ()
+  | Is_a_directory ->
+    Rule_cache.Workspace_local.delete_subtree path;
+    Ok ()
+  | Error exn -> Error exn
+;;
+
+module Source_file_copy = struct
+  module Digest_result = Dune_digest.Digest_result
+
+  let raise_source_file_unavailable ~src src_path exn =
+    let details =
+      match Digest_result.stat src_path with
+      | Ok _ ->
+        (match exn with
+         | Unix.Unix_error (error, syscall, arg) ->
+           [ Unix_error.Detailed.pp (Unix_error.Detailed.create error ~syscall ~arg) ]
+         | Sys_error message -> [ Pp.text message ]
+         | _ -> Exn.reraise exn)
+      | Error No_such_file -> []
+      | Error error -> [ Digest_result.Error.pp error src_path ]
+      | exception Unix.Unix_error (error, syscall, arg) ->
+        [ Unix_error.Detailed.pp (Unix_error.Detailed.create error ~syscall ~arg) ]
+    in
+    User_error.raise
+      ~loc:(Loc.in_file src_path)
+      (Pp.textf "File unavailable: %s" (Path.Source.to_string_maybe_quoted src) :: details)
+  ;;
+
+  let build ~src ~dst =
+    let* () = Fs_memo.track_source_file_copy ~src ~dst in
+    Memo.of_reproducible_fiber
+    @@
+    let src_path = Path.source src in
+    let dst_path = Path.build dst in
+    let src_stats =
+      match Stat.stat (Path.to_string src_path) with
+      | { kind = S_REG; _ } as stats -> stats
+      | { kind; _ } ->
+        User_error.raise
+          ~loc:(Loc.in_file src_path)
+          [ Pp.textf "File unavailable: %s" (Path.Source.to_string_maybe_quoted src)
+          ; Digest_result.Error.pp (Unexpected_kind kind) src_path
+          ]
+      | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
+        raise_source_file_unavailable ~src src_path exn
+    in
+    let cached_digest = Fs_memo.Source_file_copy_cache.find ~src ~dst ~src_stats in
+    let start = Time.now () in
+    let result =
+      match cached_digest with
+      | Some _ -> `Cached
+      | None ->
+        Rule_cache.Workspace_local.remove_target dst;
+        Path.mkdir_p (Path.build (Path.Build.parent_exn dst));
+        (match remove_target_file dst with
+         | Ok () -> ()
+         | Error exn -> Exn.reraise exn);
+        (match
+           Io.copy_file
+             ~overwrite:false
+             ~chmod:(Permissions.remove Permissions.write)
+             ~src:src_path
+             ~dst:dst_path
+             ()
+         with
+         | () -> ()
+         | exception ((Unix.Unix_error (_, _, arg) | Sys_error arg) as exn) ->
+           let src_path_string = Path.to_string src_path in
+           if
+             String.equal arg src_path_string
+             || String.starts_with arg ~prefix:(src_path_string ^ ":")
+           then raise_source_file_unavailable ~src src_path exn
+           else Exn.reraise exn);
+        `Copied
+    in
+    let stop = Time.now () in
+    Dune_trace.emit Source_copy (fun () ->
+      Dune_trace.Event.source_copy ~src ~dst ~start ~stop ~result);
+    match cached_digest with
+    | Some digest -> Fiber.return digest
+    | None ->
+      let dst_stats =
+        match Stat.stat (Path.to_string dst_path) with
+        | stats -> stats
+        | exception Unix.Unix_error (e, _, _) ->
+          User_error.raise
+            [ Pp.textf
+                "Failed to copy source file %s to %s: %s"
+                (Path.Source.to_string_maybe_quoted src)
+                (Path.Build.to_string_maybe_quoted dst)
+                (Unix.error_message e)
+            ]
+      in
+      let open Fiber.O in
+      let+ result =
+        Digest.Stats_for_digest.of_time_stat dst_stats
+        |> Digest.path_with_stats_async ~allow_dirs:false dst_path
+      in
+      let dst_digest =
+        match result with
+        | Ok digest -> digest
+        | Error (Unix_error error) -> Unix_error.Detailed.raise error
+        | Error Unexpected_kind ->
+          let { Stat.kind; _ } = dst_stats in
+          User_error.raise
+            [ Pp.textf
+                "Expected source copy target %s to be a file, but got %s"
+                (Path.to_string_maybe_quoted dst_path)
+                (File_kind.to_string_hum kind)
+            ]
+      in
+      Fs_memo.Source_file_copy_cache.store ~src ~dst ~src_stats ~dst_stats ~dst_digest;
+      dst_digest
+  ;;
+end
+
 let file_selector_stack_frame_description file_selector =
   Pp.concat [ Pp.text (File_selector.to_dyn file_selector |> Dyn.to_string) ]
 ;;
@@ -433,7 +552,11 @@ let rec build_alias alias = Memo.exec (Lazy.force build_alias_memo) alias
 
 and build_file_digest path =
   match Path.destruct_build_dir path with
-  | `Outside path -> Fs_memo.file_digest_exn ~loc:current_rule_loc path
+  | `Outside (In_source_dir source) ->
+    Code_error.raise
+      "Rule dependencies must be build or external paths"
+      [ "path", Path.Source.to_dyn source ]
+  | `Outside (External path) -> Fs_memo.file_digest_exn ~loc:current_rule_loc path
   | `Inside path -> Memo.exec (Lazy.force build_file_memo) path >>| fst
 
 and build_directory_targets path =
@@ -682,16 +805,15 @@ and execute_rule_action
        | [] -> Memo.return ()
        | targets ->
          Memo.parallel_iter targets ~f:(fun target ->
-           Load_rules.get_rule target
+           Load_rules.get_rule_or_source_copy target
            >>| function
            | None -> ()
-           | Some rule ->
+           | Some producer ->
              let what, path =
-               match rule.info with
+               match producer with
                | Source_file_copy src ->
                  "a source file", Path.Source.to_string_maybe_quoted src
-               | From_dune_file _ | Internal ->
-                 "a build target", Path.Build.to_string_maybe_quoted target
+               | Rule _ -> "a build target", Path.Build.to_string_maybe_quoted target
              in
              User_error.raise
                ~loc
@@ -765,13 +887,9 @@ and execute_rule_action
            the build directory. *)
         Rule_cache.Workspace_local.remove targets;
         let () =
-          let remove_target_file path =
-            match Fpath.unlink (Path.Build.to_string path) with
-            | Success -> ()
-            | Does_not_exist -> ()
-            | Is_a_directory ->
-              (* The target may have changed from a directory to a file. *)
-              Rule_cache.Workspace_local.delete_subtree path
+          let remove_file path =
+            match remove_target_file path with
+            | Ok () -> ()
             | Error exn ->
               Log.warn
                 "Error while removing target"
@@ -781,7 +899,7 @@ and execute_rule_action
           in
           Targets.Validated.iter
             targets
-            ~file:remove_target_file
+            ~file:remove_file
             ~dir:Rule_cache.Workspace_local.delete_subtree
         in
         let* produced_targets, dynamic_deps_stages =
@@ -937,55 +1055,60 @@ and execute_anonymous_action { Rule.Anonymous_action.action; dir; loc } ~capture
 (* A rule can have multiple targets but calls to [execute_rule] are memoized,
    so the rule will be executed only once. *)
 and build_file_impl path =
-  let* rule = Load_rules.get_rule_exn path in
-  let* { facts = _; targets } =
-    Memo.push_stack_frame
-      (fun () -> execute_rule rule)
-      ~human_readable_description:(fun () ->
-        Pp.text (Path.to_string_maybe_quoted (Path.build path)))
-  in
-  match Targets.Produced.find_any targets path with
-  | Some (Left digest) -> Memo.return (digest, File_target)
-  | Some (Right contents) ->
-    let digest = Targets.Produced.digest_dir_contents contents in
-    Memo.return (digest, Dir_target { targets })
-  | None ->
-    (* CR-someday amokhov: The most important reason we end up here is
+  Load_rules.get_rule_or_source_copy_exn path
+  >>= function
+  | Load_rules.Source_file_copy src ->
+    let+ digest = Source_file_copy.build ~src ~dst:path in
+    digest, File_target
+  | Rule rule ->
+    let* { facts = _; targets } =
+      Memo.push_stack_frame
+        (fun () -> execute_rule rule)
+        ~human_readable_description:(fun () ->
+          Pp.text (Path.to_string_maybe_quoted (Path.build path)))
+    in
+    (match Targets.Produced.find_any targets path with
+     | Some (Left digest) -> Memo.return (digest, File_target)
+     | Some (Right contents) ->
+       let digest = Targets.Produced.digest_dir_contents contents in
+       Memo.return (digest, Dir_target { targets })
+     | None ->
+       (* CR-someday amokhov: The most important reason we end up here is
         [No_such_file]. I think some of the outcomes above are impossible
         but some others will benefit from a better error. To be refined. *)
-    let target =
-      Path.Build.drop_build_context_exn path |> Path.Source.to_string_maybe_quoted
-    in
-    let matching_target =
-      match
-        let open Option.O in
-        let* dir, _ =
-          Path.Build.local path
-          |> Path.Local.descendant ~of_:(Path.Build.local rule.targets.root)
-          |> Option.bind ~f:Path.Local.split_first_component
-        in
-        Option.some_if
-          (Filename.Set.mem rule.targets.dirs dir)
-          (Path.Build.relative_fname rule.targets.root dir)
-      with
-      | Some dir ->
-        Path.Build.drop_build_context_exn dir |> Path.Source.to_string_maybe_quoted
-      | None ->
-        Code_error.raise
-          "No matching directory target"
-          [ "path", Path.Build.to_dyn path
-          ; "targets", Targets.Validated.to_dyn rule.targets
-          ]
-    in
-    User_error.raise
-      ~loc:(Rule.loc rule)
-      ~needs_stack_trace:true
-      [ Pp.textf
-          "This rule defines a directory target %S that matches the requested path %S \
-           but the rule's action didn't produce it"
-          matching_target
-          target
-      ]
+       let target =
+         Path.Build.drop_build_context_exn path |> Path.Source.to_string_maybe_quoted
+       in
+       let matching_target =
+         match
+           let open Option.O in
+           let* dir, _ =
+             Path.Build.local path
+             |> Path.Local.descendant ~of_:(Path.Build.local rule.targets.root)
+             |> Option.bind ~f:Path.Local.split_first_component
+           in
+           Option.some_if
+             (Filename.Set.mem rule.targets.dirs dir)
+             (Path.Build.relative_fname rule.targets.root dir)
+         with
+         | Some dir ->
+           Path.Build.drop_build_context_exn dir |> Path.Source.to_string_maybe_quoted
+         | None ->
+           Code_error.raise
+             "No matching directory target"
+             [ "path", Path.Build.to_dyn path
+             ; "targets", Targets.Validated.to_dyn rule.targets
+             ]
+       in
+       User_error.raise
+         ~loc:(Rule.loc rule)
+         ~needs_stack_trace:true
+         [ Pp.textf
+             "This rule defines a directory target %S that matches the requested path %S \
+              but the rule's action didn't produce it"
+             matching_target
+             target
+         ])
 
 and current_rule_loc () =
   Memo.get_call_stack ()
@@ -1039,17 +1162,25 @@ and eval_pred_impl g =
        let only_generated_files = File_selector.only_generated_files g in
        (* We look only at [by_file_targets] because [File_selector] does not
           match directories. *)
-       Filename.Map.foldi
-         ~init:[]
-         rules_here.by_file_targets
-         ~f:(fun basename { Rule.info; _ } acc ->
-           match info with
-           | Rule.Info.Source_file_copy _ when only_generated_files -> acc
-           | _ -> if File_selector.test_basename g ~basename then basename :: acc else acc)
-       |> List.rev
-       |> Filename.Array.Set.of_sorted_list
-       |> Filename_set.create ~dir
-       |> Memo.return
+       let add_matching basename acc =
+         if File_selector.test_basename g ~basename then basename :: acc else acc
+       in
+       let acc =
+         let acc =
+           Filename.Map.foldi
+             ~init:[]
+             rules_here.by_file_targets
+             ~f:(fun basename _ acc -> add_matching basename acc)
+         in
+         if only_generated_files
+         then acc
+         else
+           Filename.Map.foldi
+             rules_here.source_file_copies
+             ~init:acc
+             ~f:(fun basename _ acc -> add_matching basename acc)
+       in
+       Filename.Array.Set.of_list acc |> Filename_set.create ~dir |> Memo.return
      | Under_directory_target { directory_target_ancestor = _ } ->
        (* To evaluate a glob in a generated directory, we have no choice but to build the
           whole directory and examine its contents. *)
@@ -1143,7 +1274,10 @@ let file_exists fn =
     Load_rules.load_build_dir ~dir
     >>= (function
      | Build { rules_here; _ } ->
-       Memo.return (Filename.Map.mem rules_here.by_file_targets (Path.basename fn))
+       let basename = Path.basename fn in
+       Memo.return
+         (Filename.Map.mem rules_here.by_file_targets basename
+          || Filename.Map.mem rules_here.source_file_copies basename)
      | Under_directory_target { directory_target_ancestor } ->
        let+ path_map = build_directory_targets directory_target_ancestor in
        (* Note that in the case of directory targets, we also check if directories exist. *)
@@ -1160,7 +1294,8 @@ let files_of ~dir =
     >>= (function
      | Build { rules_here; _ } ->
        Filename.Map.keys rules_here.by_file_targets
-       |> Filename.Array.Set.of_sorted_list
+       @ Filename.Map.keys rules_here.source_file_copies
+       |> Filename.Array.Set.of_list
        |> Filename_set.create ~dir
        |> Memo.return
      | Under_directory_target { directory_target_ancestor } ->
@@ -1451,8 +1586,8 @@ let build_file p =
 
 let build_dir p =
   match Path.destruct_build_dir p with
-  | `Outside path ->
-    let+ (_ : Digest.t) = Fs_memo.file_digest_exn ~loc:current_rule_loc path in
+  | `Outside _ ->
+    let+ (_ : Digest.t) = build_file_digest p in
     User_error.raise
       ~needs_stack_trace:true
       [ Pp.textf "%S is not a directory." (Path.to_string p) ]

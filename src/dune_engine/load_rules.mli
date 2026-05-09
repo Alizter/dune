@@ -9,6 +9,7 @@ module Loaded : sig
   type rules_here =
     { by_file_targets : Rule.t Filename.Map.t
     ; by_directory_targets : Rule.t Filename.Map.t
+    ; source_file_copies : Path.Source.t Filename.Map.t
     }
 
   type build =
@@ -60,6 +61,13 @@ val is_target : Path.Build.t -> is_target Memo.t
     opportunities for creating computation cycles. *)
 val is_under_directory_target : Path.Build.t -> bool Memo.t
 
-(** Return the rule that has the given file as target, raising a user error if
-    none exists. *)
-val get_rule_exn : Path.Build.t -> Rule.t Memo.t
+type rule_or_source_copy =
+  | Rule of Rule.t
+  | Source_file_copy of Path.Source.t
+
+(** Return what produces the given file, if anything. *)
+val get_rule_or_source_copy : Path.Build.t -> rule_or_source_copy option Memo.t
+
+(** Like [get_rule_or_source_copy], raising a user error if nothing produces
+    the file. *)
+val get_rule_or_source_copy_exn : Path.Build.t -> rule_or_source_copy Memo.t
