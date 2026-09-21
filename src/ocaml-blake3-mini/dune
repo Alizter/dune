@@ -6,200 +6,74 @@
   (language c)
   (names blake3_stubs)))
 
-; There are 3 configrations for the blake3 rules:
-; 1. Handwritten assembly for x86_64
-; 2. SIMD instructions with neon intrinsics for arm64
-; 3. Portable C implementation
+;; The five configurations below select one implementation of the blake3
+;; archive for the target platform.
 
-; 1. Handwritten assembly for x86_64
-
-; Cygwin is amd64 but the assembly rules below don't target it; without
-; this os_type guard it would also enable the portable stanza, and both
-; would clash on (names blake3 ...). Matches boot/duneboot.ml [keep_asm].
+;; 1. Unix x86-64 assembly
 
 (foreign_library
  (enabled_if
   (and
    (= %{architecture} "amd64")
-   (<> %{os_type} "Cygwin")))
+   (or
+    (= %{system} "linux")
+    (= %{system} "macosx")
+    (= %{system} "beos")
+    (= %{system} "freebsd")
+    (= %{system} "openbsd")
+    (= %{system} "netbsd")
+    (= %{system} "dragonfly"))))
  (archive_name blake3)
- (language c)
- (names blake3 blake3_portable blake3_dispatch)
- (extra_objects
-  blake3_avx2_x86-64
-  blake3_avx512_x86-64
-  blake3_sse2_x86-64
-  blake3_sse41_x86-64))
+ (languages c asm)
+ (names
+  blake3
+  blake3_portable
+  blake3_dispatch
+  blake3_avx2_x86-64_unix
+  blake3_avx512_x86-64_unix
+  blake3_sse2_x86-64_unix
+  blake3_sse41_x86-64_unix))
 
-; 1.1: Unix assembly for x86_64
+;; 2. Windows x86-64 assembly with GNU-compatible toolchains
 
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (or
-    (= %{system} "linux")
-    (= %{system} "macosx")
-    (= %{system} "beos")
-    (= %{system} "freebsd")
-    (= %{system} "openbsd")
-    (= %{system} "netbsd")
-    (= %{system} "dragonfly"))))
- (deps blake3_avx2_x86-64_unix.S)
- (targets blake3_avx2_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (or
-    (= %{system} "linux")
-    (= %{system} "macosx")
-    (= %{system} "beos")
-    (= %{system} "freebsd")
-    (= %{system} "openbsd")
-    (= %{system} "netbsd")
-    (= %{system} "dragonfly"))))
- (deps blake3_avx512_x86-64_unix.S)
- (targets blake3_avx512_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (or
-    (= %{system} "linux")
-    (= %{system} "macosx")
-    (= %{system} "beos")
-    (= %{system} "freebsd")
-    (= %{system} "openbsd")
-    (= %{system} "netbsd")
-    (= %{system} "dragonfly"))))
- (deps blake3_sse2_x86-64_unix.S)
- (targets blake3_sse2_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (or
-    (= %{system} "linux")
-    (= %{system} "macosx")
-    (= %{system} "beos")
-    (= %{system} "freebsd")
-    (= %{system} "openbsd")
-    (= %{system} "netbsd")
-    (= %{system} "dragonfly"))))
- (deps blake3_sse41_x86-64_unix.S)
- (targets blake3_sse41_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-; 1.2: Windows GNU assembly for x86_64
-
-(rule
+(foreign_library
  (enabled_if
   (and
    (= %{architecture} "amd64")
    (= %{os_type} "Win32")
    (= %{system} "mingw64")
    (<> %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_avx2_x86-64_windows_gnu.S)
- (targets blake3_avx2_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
+ (archive_name blake3)
+ (languages c asm)
+ (names
+  blake3
+  blake3_portable
+  blake3_dispatch
+  blake3_avx2_x86-64_windows_gnu
+  blake3_avx512_x86-64_windows_gnu
+  blake3_sse2_x86-64_windows_gnu
+  blake3_sse41_x86-64_windows_gnu))
 
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{system} "mingw64")
-   (<> %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_avx512_x86-64_windows_gnu.S)
- (targets blake3_avx512_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
+;; 3. Windows x86-64 assembly with MSVC
 
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{system} "mingw64")
-   (<> %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_sse2_x86-64_windows_gnu.S)
- (targets blake3_sse2_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{system} "mingw64")
-   (<> %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_sse41_x86-64_windows_gnu.S)
- (targets blake3_sse41_x86-64%{ext_obj})
- (action
-  (run %{cc} -c %{deps} -o %{targets})))
-
-; 1.3: Windows MSVC assembly for x86_64
-
-; %{ocaml-config:asm} has other flags that we don't want
-
-(rule
+(foreign_library
  (enabled_if
   (and
    (= %{architecture} "amd64")
    (= %{os_type} "Win32")
    (= %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_avx2_x86-64_windows_msvc.asm)
- (targets blake3_avx2_x86-64%{ext_obj})
- (action
-  (run %{bin:ml64} /nologo /quiet /Fo%{targets} /c %{deps})))
+ (archive_name blake3)
+ (languages c asm)
+ (names
+  blake3
+  blake3_portable
+  blake3_dispatch
+  blake3_avx2_x86-64_windows_msvc
+  blake3_avx512_x86-64_windows_msvc
+  blake3_sse2_x86-64_windows_msvc
+  blake3_sse41_x86-64_windows_msvc))
 
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_avx512_x86-64_windows_msvc.asm)
- (targets blake3_avx512_x86-64%{ext_obj})
- (action
-  (run %{bin:ml64} /nologo /quiet /Fo%{targets} /c %{deps})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_sse2_x86-64_windows_msvc.asm)
- (targets blake3_sse2_x86-64%{ext_obj})
- (action
-  (run %{bin:ml64} /nologo /quiet /Fo%{targets} /c %{deps})))
-
-(rule
- (enabled_if
-  (and
-   (= %{architecture} "amd64")
-   (= %{os_type} "Win32")
-   (= %{ocaml-config:ccomp_type} "msvc")))
- (deps blake3_sse41_x86-64_windows_msvc.asm)
- (targets blake3_sse41_x86-64%{ext_obj})
- (action
-  (run %{bin:ml64} /nologo /quiet /Fo%{targets} /c %{deps})))
-
-; 2. SIMD instructions with neon intrinsics for arm64
+;; 4. ARM64 C implementation with NEON intrinsics
 
 (foreign_library
  (enabled_if
@@ -211,7 +85,7 @@
  (flags :standard -Wno-unused-function)
  (names blake3 blake3_portable blake3_dispatch blake3_neon))
 
-; 3. Portable C implementation
+;; 5. Portable C implementation
 
 (foreign_library
  (enabled_if
