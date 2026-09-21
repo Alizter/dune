@@ -29,6 +29,8 @@ The assembler returns the tagged OCaml representation of 42.
   > EOF
   $ dune build compile_commands.json
   $ jq -c '.[] | .file, .arguments' compile_commands.json
+  "answer.asm"
+  ["ml64","/nologo","/quiet","/Foanswer.obj","/DASM_ANSWER=85","/c","answer.asm"]
   $ cp compile_commands.json stubs.json
   $ test ! -e _build/default/answer.obj
   $ dune exec ./main.exe
