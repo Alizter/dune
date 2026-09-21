@@ -161,7 +161,12 @@ module Stubs = struct
     let open Dune_lang.Decoder in
     let* loc = loc in
     let+ loc_archive_name, archive_name = located (field_o "archive_name" string)
-    and+ language = field "language" decode_lang
+    and+ languages =
+      fields_mutually_exclusive
+        [ ("language", decode_lang >>| fun language -> Nonempty_list.[ language ])
+        ; ( "languages"
+          , Dune_lang.Syntax.since Stanza.syntax (3, 27) >>> repeat1 decode_lang )
+        ]
     and+ names = Ordered_set_lang.field "names"
     and+ loc_mode, mode =
       located (field_o "mode" (Dune_lang.Syntax.since syntax (0, 1) >>> Mode.decode))
@@ -189,7 +194,7 @@ module Stubs = struct
       | _ -> ()
     in
     let mode = Mode.Select.of_option mode in
-    { loc; languages = [ language ]; names; mode; flags; include_dirs; extra_deps }
+    { loc; languages; names; mode; flags; include_dirs; extra_deps }
   ;;
 
   let decode = Dune_lang.Decoder.fields @@ decode_stubs ~for_library:false
