@@ -1,6 +1,7 @@
 MSVC x86-64 assembly can be used in stubs and foreign archives.
 
   $ make_dune_project 3.26
+  $ echo '(generate_compile_commands true)' >> dune-project
   $ cat > answer.asm <<'EOF'
   > option casemap:none
   > .code
@@ -26,6 +27,14 @@ The assembler returns the tagged OCaml representation of 42.
   >   (names answer)
   >   (flags /DASM_ANSWER=85)))
   > EOF
+  $ dune build compile_commands.json
+  $ jq -c '.[] | .file, (.arguments[0] | test("ml64([.]exe)?$"; "i")),
+  >   .arguments[1:]' compile_commands.json
+  "answer.asm"
+  true
+  ["/nologo","/quiet","/Foanswer.obj","/DASM_ANSWER=85","/c","answer.asm"]
+  $ cp compile_commands.json stubs.json
+  $ test ! -e _build/default/answer.obj
   $ dune exec ./main.exe
   42
 
@@ -41,5 +50,7 @@ The same assembly source also works through a foreign library.
   >  (name main)
   >  (foreign_archives answer))
   > EOF
+  $ dune build compile_commands.json
+  $ diff -u stubs.json compile_commands.json
   $ dune exec ./main.exe
   42

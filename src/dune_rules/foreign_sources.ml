@@ -160,7 +160,11 @@ let eval_foreign_stubs
   : Foreign.Sources.t
   =
   let eval (stubs : Foreign.Stubs.t) =
-    let languages = Nonempty_list.to_list stubs.languages in
+    let languages =
+      match stubs.languages with
+      | None -> [ Foreign_language.C; Cxx; Asm ]
+      | Some languages -> Nonempty_list.to_list languages
+    in
     let names =
       let standard : (Loc.t * string) String.Map.t =
         String.Map.filter_mapi sources ~f:(fun name srcs ->
