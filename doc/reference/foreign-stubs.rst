@@ -23,18 +23,29 @@ except ``mode``.
 
 .. describe:: (language <language>)
 
-   Selects the source language. This field is required. Use ``c`` for C
-   (``.c``) or ``cxx`` for C++ (``.cpp``, ``.cc``, or ``.cxx``).
+   Selects the source language. Use ``c`` for C (``.c``) or ``cxx`` for C++
+   (``.cpp``, ``.cc``, or ``.cxx``). This field is required unless you use
+   ``languages`` instead.
 
    Since Dune 3.26, ``asm`` selects assembly sources (``.s``, ``.S``, or
    ``.asm``). Dune compiles them using the C compiler driver or, on MSVC
    x86-64, ``ml64``.
 
+.. describe:: (languages <languages>)
+
+   .. versionadded:: 3.27
+
+   Selects a nonempty list of source languages, such as ``(languages c cxx)``.
+   It accepts the same values as ``language``. Specify exactly one of
+   ``language`` and ``languages``.
+
 .. describe:: (names <names>)
 
    Selects the source files to compile. Omit directories and file extensions.
    This field uses the :doc:`ordered-set-language`. The ``:standard`` set
-   contains the names of all source files whose extensions match ``language``.
+   contains the names of all source files whose extensions match any selected
+   language. If you list a name explicitly and no source in the selected
+   languages matches it, Dune reports an error.
 
    Dune searches the current directory and any subdirectories included by
    :doc:`dune/include_subdirs`. If multiple files map to the same object
@@ -44,9 +55,10 @@ except ``mode``.
 
 .. describe:: (flags <flags>)
 
-   Specifies compiler flags using the :doc:`ordered-set-language`.
-   The ``:standard`` set comes from the ``c_flags`` environment setting for C
-   and ``cxx_flags`` for C++.
+   Specifies compiler flags for every selected source file using the
+   :doc:`ordered-set-language`. Dune evaluates ``:standard`` separately for
+   each source, using the ``c_flags`` environment setting for C and
+   ``cxx_flags`` for C++. See :doc:`foreign-flags` for examples.
 
    For C stubs, the :doc:`dune-project/use_standard_c_and_cxx_flags` option
    controls whether Dune includes ``ocamlc_cflags`` and ``ocamlc_cppflags``
@@ -87,6 +99,33 @@ except ``mode``.
    Specifies additional dependencies to track when compiling C or C++ sources.
    For example, use ``(extra_deps ../a.h)`` for a header in a parent directory
    included with ``#include "../a.h"``.
+
+
+Mixing Source Languages
+^^^^^^^^^^^^^^^^^^^^^^^
+
+.. versionadded:: 3.27
+
+A single ``foreign_stubs`` field can contain both C and C++ sources:
+
+.. code:: dune
+
+   (library
+    (name lib)
+    (foreign_stubs
+     (languages c cxx)
+     (names src1 src2 src3)
+     (flags :standard -O2)))
+
+Dune compiles ``src1.c`` and ``src2.c`` as C and ``src3.cpp`` as C++, applying
+``-O2`` to all three sources. Each source's extension determines its language
+within the selected languages. Use separate ``foreign_stubs`` fields, as in
+the first example, when only some sources need particular flags.
+
+Each selected name must still match exactly one source file. For example,
+``foo.c`` and ``foo.cpp`` cannot both provide the name ``foo`` when using
+``(languages c cxx)``. Reordering the languages does not resolve the ambiguity;
+rename the sources or build them in separate directories and foreign archives.
 
 
 Mode-Dependent Stubs
