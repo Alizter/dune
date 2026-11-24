@@ -35,7 +35,56 @@
 (package
  (name dune)
  (synopsis "Fast, portable, and opinionated build system")
- ; The "depends" and "build" field are written in dune.opam.template
+ (depends
+  (ocaml
+   (and
+    (>= 4.14)
+    (or
+     (not :with-test)
+     (>= 5.5.0))))
+  base-unix
+  base-threads
+  ; Tools built with Dune must be installed after the bootstrap.
+  ; Dependencies shared by @runtest-windows and @runtest-core.
+  (pp (and :with-test :post (>= 2.0.0)))
+  (ppx_expect (and :with-test :post (>= v0.17)))
+  (ppx_optcomp (and :with-test :post))
+  (re (and :with-test :post))
+  ; Additional dependencies for the full @runtest-core suite.
+  (base (and :with-test :post (<> :os win32)))
+  (csexp (and :with-test :post (<> :os win32) (>= 1.5.0)))
+  (lwt (and :with-test :post (<> :os win32) (>= 5.6.0)))
+  (merlin (and :with-test :post (<> :os win32)))
+  (ocamlfind (and :with-test (<> :os win32)))
+  (ppx_inline_test (and :with-test :post (<> :os win32)))
+  (ppx_quick_test (and :with-test :post (<> :os win32)))
+  (ppxlib (and :with-test :post (<> :os win32) (>= 0.37.0)))
+  (stdio (and :with-test :post (<> :os win32)))
+  (conf-bash (and :with-test (<> :os win32)))
+  (conf-diffutils (and :with-test (<> :os win32)))
+  (conf-git (and :with-test (<> :os win32)))
+  (conf-git-daemon (and :with-test (<> :os win32)))
+  (conf-jq (and :with-test (<> :os win32)))
+  (conf-pkg-config (and :with-test (<> :os win32)))
+  (conf-timeout (and :with-test (<> :os win32)))
+  (conf-which (and :with-test (<> :os win32)))
+  ; Microbenchmarks built by @default.
+  (core_bench (and :with-dev-setup :post (= :os linux)))
+  (ppx_bench (and :with-dev-setup :post (= :os linux)))
+  ; Linux-only integration shards (see nix/test-deps.nix).
+  (cinaps (and :with-test :post (= :os linux)))
+  (ctypes (and :with-test :post (= :os linux)))
+  (integers (and :with-test :post (= :os linux)))
+  (js_of_ocaml (and :with-test :post (= :os linux) (>= 6.4)))
+  (js_of_ocaml-compiler (and :with-test :post (= :os linux) (>= 6.4)))
+  (lwd (and :with-test :post (= :os linux) (>= 0.5)))
+  (mdx (and :with-test :post (= :os linux) (>= 2.3.0)))
+  (melange (and :with-test :post (= :os linux) (>= 7.0.0)))
+  (menhir (and :with-test :post (= :os linux)))
+  (nottui (and :with-test :post (= :os linux) (>= 0.5)))
+  (notty-community (and :with-test :post (= :os linux) (>= 0.2.4)))
+  (odoc (and :with-test :post (= :os linux) (>= 3.2.0)))
+  (utop (and :with-test :post (= :os linux) (>= 2.6.0))))
  (conflicts
   (merlin (< 3.4.0))
   (ocaml-lsp-server (< 1.3.0))

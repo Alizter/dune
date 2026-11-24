@@ -13,17 +13,25 @@ order to keep the project in a good state and pleasant to work on for everybody.
 Dependencies
 ============
 
-To create a directory-local opam switch with the dependencies necessary to build the tests, run:
+``make dev-switch`` creates or updates a directory-local opam switch with
+dependencies for all workspace packages and development tools.
 
-.. code:: console
+In an existing switch, ``make dev-deps`` installs dependencies from
+``opam/dune.opam`` only, including test dependencies for these suites:
 
-  $ make dev-switch
+* Windows: ``@runtest-windows`` (a subset of the core tests).
+* macOS: ``@runtest-core``.
+* Linux: ``@runtest-core`` and the regular integration shards.
 
-This can also be used to keep the switch updated when dependencies change.
+Both commands request test and development dependencies. On Linux, the
+microbenchmarks built by ``@default`` require ``core_bench`` and ``ppx_bench``.
+These are development dependencies, not CI test dependencies.
 
-The ``Makefile`` also has a ``make dev-deps`` which will install just the
-dependencies used by tests. These are marked ``{ with-dev-setup }`` in Dune's
-opam file.
+Neither command runs tests. Running ``@runtest-core`` requires the ``opam`` and
+``unzip`` executables on ``PATH``, even when Dune manages dependencies.
+
+JavaScript tests also need Node.js, and gated shards require separate setup
+(see :ref:`tests-and-ci`).
 
 Bootstrapping
 =============
