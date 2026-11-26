@@ -98,6 +98,18 @@ contents match, so unrelated builds cannot mutate the source snapshot.
   $ stop_dune_quiet
   $ cd ..
 
+Missing-target hints should include source-backed targets.
+
+  $ mkdir source-hints
+  $ cd source-hints
+  $ make_dune_project 3.0
+  $ echo content > source.txt
+  $ dune build sourc.txt
+  Error: Don't know how to build sourc.txt
+  Hint: did you mean source.txt?
+  [1]
+  $ cd ..
+
 A null build must reuse the source copy without comparing its contents.
 
   $ mkdir freshness

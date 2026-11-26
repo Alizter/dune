@@ -9,7 +9,7 @@ module Loaded : sig
   type rules_here =
     { by_file_targets : Rule.t Filename.Map.t
     ; by_directory_targets : Rule.t Filename.Map.t
-    ; source_file_copies : Path.Source.t Filename.Map.t
+    ; source_file_copies : Path.t Filename.Map.t
     }
 
   type build =
@@ -63,7 +63,7 @@ val is_under_directory_target : Path.Build.t -> bool Memo.t
 
 type rule_or_source_copy =
   | Rule of Rule.t
-  | Source_file_copy of Path.Source.t
+  | Source_file_copy of Path.t
 
 (** Return what produces the given file, if anything. *)
 val get_rule_or_source_copy : Path.Build.t -> rule_or_source_copy option Memo.t

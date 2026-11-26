@@ -157,7 +157,7 @@ end
 
 module Source_file_copy = struct
   type t =
-    { src : Path.Source.t
+    { src : Path.t
     ; mutable src_stats : Fs_memo.Stats.t option
     ; dst_stats : Fs_memo.Stats.t
     ; dst_digest : Digest.t
@@ -166,7 +166,7 @@ module Source_file_copy = struct
   let repr =
     Repr.record
       "source-file-copy"
-      [ Repr.field "src" Path.Source.repr ~get:(fun t -> t.src)
+      [ Repr.field "src" Path.repr ~get:(fun t -> t.src)
       ; Repr.field "src_stats" (Repr.option Fs_memo.Stats.repr) ~get:(fun t ->
           t.src_stats)
       ; Repr.field "dst_stats" Fs_memo.Stats.repr ~get:(fun t -> t.dst_stats)
@@ -272,7 +272,7 @@ module P = Persistent.Make (struct
     type nonrec t = t
 
     let name = "WORKSPACE-CACHE"
-    let version = 7
+    let version = 10
     let sharing = true
     let repr = repr
   end)

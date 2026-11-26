@@ -16,7 +16,7 @@ module Loaded = struct
   type rules_here =
     { by_file_targets : Rule.t Filename.Map.t
     ; by_directory_targets : Rule.t Filename.Map.t
-    ; source_file_copies : Path.Source.t Filename.Map.t
+    ; source_file_copies : Path.t Filename.Map.t
     }
 
   type build =
@@ -48,6 +48,16 @@ module Build_directory = struct
   let parent t =
     Option.map (Path.Source.parent t.sub_dir) ~f:(fun sub_dir ->
       { t with dir = Path.Build.parent_exn t.dir; sub_dir })
+  ;;
+
+  let is_internal_dir { context_type; sub_dir; _ } =
+    match context_type with
+    | Empty -> false
+    | With_sources { internal_dirs } ->
+      (match Path.Source.split_first_component sub_dir with
+       | Some (name, rest) when Path.Local.is_root rest ->
+         Filename.Set.mem internal_dirs name
+       | _ -> false)
   ;;
 
   let find dir : t Memo.t =
@@ -85,7 +95,7 @@ end
 module Target_producer = struct
   type t =
     | Rule of Rule.t
-    | Source_file_copy of Path.Source.t
+    | Source_file_copy of Path.t
 
   let describe = function
     | Rule rule ->
@@ -99,8 +109,8 @@ module Target_producer = struct
     | Source_file_copy _ -> Pp.text "file present in source tree"
   ;;
 
-  let is_source_file_copy = function
-    | Source_file_copy _ -> true
+  let copies ~src = function
+    | Source_file_copy origin -> Path.equal origin src
     | Rule _ -> false
   ;;
 end
@@ -130,19 +140,14 @@ let report_rule_src_dir_conflict dir fn (rule : Rule.t) =
 
 let report_rule_conflict fn rule' rule =
   let fn = Path.build fn in
+  let src = Path.drop_optional_build_context fn in
   User_error.raise
     [ Pp.textf "Multiple rules generated for %s:" (Path.to_string_maybe_quoted fn)
     ; Pp.enumerate ~f:Target_producer.describe [ rule'; rule ]
     ]
     ~hints:
-      (if
-         Target_producer.is_source_file_copy rule
-         || Target_producer.is_source_file_copy rule'
-       then
-         [ Pp.textf
-             "rm -f %s"
-             (Path.to_string_maybe_quoted (Path.drop_optional_build_context fn))
-         ]
+      (if Target_producer.copies ~src rule || Target_producer.copies ~src rule'
+       then [ Pp.textf "rm -f %s" (Path.to_string_maybe_quoted src) ]
        else [])
 ;;
 
@@ -197,11 +202,6 @@ let remove_old_sub_dirs_in_anonymous_actions_dir ~dir ~(subdirs_to_keep : Subdir
 let no_rule_found fn =
   let+ loc = Current_rule_loc.get () in
   User_error.raise ?loc [ Pp.textf "No rule found for %s" (Dpath.describe_target fn) ]
-;;
-
-let create_source_file_copies ~sub_dir ~non_target_source_filenames =
-  Filename.Array.Set.to_list_map non_target_source_filenames ~f:(fun filename ->
-    filename, Path.Source.relative_fname sub_dir filename)
 ;;
 
 let compile_rules ~dir ~source_dirs ~source_file_copies rules =
@@ -467,6 +467,8 @@ let call_rules_generator
 let rec gen_rules_impl d =
   match Build_directory.parent d with
   | None -> call_rules_generator ~parent_rules:None d
+  | Some _ when Build_directory.is_internal_dir d ->
+    call_rules_generator ~parent_rules:None d
   | Some d' ->
     gen_rules d'
     >>= (function
@@ -523,27 +525,39 @@ module Source_files_and_dirs = struct
   type t =
     { source_filenames : Filename.Array.Set.t
     ; source_dirs : Filename.Array.Set.t
+    ; source_file_copies : (Filename.t * Path.t) list
     }
 
   let empty =
     { source_filenames = Filename.Array.Set.empty
     ; source_dirs = Filename.Array.Set.empty
+    ; source_file_copies = []
     }
   ;;
 end
 
-let source_files_and_dirs ~rules dir =
+let source_files_and_dirs ~rules ~dir =
   let module Source_tree = (val (Build_config.get ()).source_tree) in
-  Source_tree.find_dir dir
+  Source_tree.find_build_dir dir
   >>| function
   | None -> Source_files_and_dirs.empty
-  | Some dir ->
-    let filenames = Source_tree.Dir.filenames dir in
-    let dirnames = Source_tree.Dir.sub_dir_names dir in
+  | Some source_dir ->
+    let files = Source_tree.Dir.files source_dir in
     let ignored_filenames, ignored_dirnames = source_paths_to_ignore rules in
-    { Source_files_and_dirs.source_filenames =
-        Filename.Array.Set.diff filenames ignored_filenames
-    ; source_dirs = Filename.Array.Set.diff dirnames ignored_dirnames
+    let source_filenames =
+      Filename.Array.Set.diff (Filename_set.filenames files) ignored_filenames
+    in
+    let backing_dir = Filename_set.dir files in
+    let source_file_copies =
+      Filename.Array.Set.to_list_map source_filenames ~f:(fun name ->
+        name, Path.relative_fname backing_dir name)
+    in
+    { Source_files_and_dirs.source_filenames
+    ; source_dirs =
+        Filename.Array.Set.diff
+          (Source_tree.Dir.sub_dir_names source_dir)
+          ignored_dirnames
+    ; source_file_copies
     }
 ;;
 
@@ -570,7 +584,7 @@ and allowed_by_parent
       | Empty -> Memo.return false
       | With_sources _ ->
         let module Source_tree = (val (Build_config.get ()).source_tree) in
-        Source_tree.find_dir parent.sub_dir
+        Source_tree.find_build_dir parent.dir
         >>| (function
          | None -> false
          | Some dir -> Filename.Array.Set.mem (Source_tree.Dir.sub_dir_names dir) subdir)
@@ -591,18 +605,15 @@ and allowed_by_parent
              ])
 
 and descendants_to_keep
-      ({ Build_directory.dir; context_name = _; context_type; sub_dir } as build_dir)
+      ({ Build_directory.dir; _ } as build_dir)
       (build_dir_only_sub_dirs : Subdir_set.t)
       ~source_dirs
       rules_produced
   =
   let+ allowed_by_parent =
-    match context_type, Path.Source.parent sub_dir with
-    | With_sources { internal_dirs }, Some parent
-      when Path.Source.is_root parent
-           && Filename.Set.mem internal_dirs (Path.Build.basename dir) ->
-      Memo.return Unrestricted
-    | _ -> allowed_by_parent build_dir
+    if Build_directory.is_internal_dir build_dir
+    then Memo.return Unrestricted
+    else allowed_by_parent build_dir
   in
   let allowed_grand_descendants_of_parent =
     match allowed_by_parent with
@@ -647,7 +658,7 @@ and descendants_to_keep
     [ rules_generated_in; subdirs_to_keep; allowed_grand_descendants_of_parent ]
 
 and load_build_directory_exn
-      ({ Build_directory.dir; context_name = _; context_type; sub_dir } as build_dir)
+      ({ Build_directory.dir; context_type; sub_dir; _ } as build_dir)
   : Loaded.t Memo.t
   =
   (* Load all the rules *)
@@ -686,7 +697,7 @@ and load_build_directory_exn
     (* Compute the set of sources and targets promoted to the source tree that
          must not be copied to the build directory. *)
     (* Take into account the source files *)
-    let* { source_filenames; source_dirs } =
+    let* { source_filenames; source_dirs; source_file_copies } =
       match context_type with
       | Empty -> Memo.return Source_files_and_dirs.empty
       | With_sources _ ->
@@ -697,7 +708,7 @@ and load_build_directory_exn
             Filename.Set.find targets.files ~f:(Subdir_set.mem build_dir_only_sub_dirs)
             |> Option.iter ~f:(fun target_name ->
               report_rule_internal_dir_conflict target_name (Rule.loc rule)));
-        source_files_and_dirs ~rules sub_dir
+        source_files_and_dirs ~rules ~dir
     in
     (* Compile the rules and cleanup stale artifacts *)
     let rules =
@@ -711,9 +722,6 @@ and load_build_directory_exn
     in
     let* descendants_to_keep =
       descendants_to_keep build_dir build_dir_only_sub_dirs ~source_dirs rules_produced
-    in
-    let source_file_copies =
-      create_source_file_copies ~sub_dir ~non_target_source_filenames:source_filenames
     in
     let rules_here = compile_rules ~dir ~source_dirs ~source_file_copies rules in
     (let subdirs_to_keep = Subdir_set.of_dir_set descendants_to_keep in
@@ -828,7 +836,7 @@ let get_rule path =
 
 type rule_or_source_copy = Target_producer.t =
   | Rule of Rule.t
-  | Source_file_copy of Path.Source.t
+  | Source_file_copy of Path.t
 
 let get_rule_or_source_copy = get_target
 

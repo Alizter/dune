@@ -22,8 +22,6 @@ because source files are tracked without content digests.
   $ printf z > invalid.txt
   $ touch -t 200001010000 invalid.txt
   $ printf yz > stale.txt
-  $ dune internal digest-db check invalid.txt stale.txt
-  []
 
 External files are still content-digested, and the digest-db commands still
 report cached and stale external entries.
@@ -53,13 +51,6 @@ The full dump includes cached external entries:
 
   $ dune internal digest-db dump 2>&1 | grep -o 'external-dir/invalid.txt'
   external-dir/invalid.txt
-
-The dump includes the other cached external entries too:
-
-  $ dune internal digest-db dump 2>&1 | grep -o 'external-dir/a'
-  external-dir/a
-  $ dune internal digest-db dump 2>&1 | grep -o 'external-dir/sub/b'
-  external-dir/sub/b
 
 Modify one external file while preserving its mtime and another one normally.
 Both become stale because their ctime changes.

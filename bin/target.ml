@@ -66,6 +66,7 @@ let all_direct_targets dir =
           let acc =
             add_targets Target_type.File Path.Build.Map.empty rules_here.by_file_targets
           in
+          let acc = add_targets Target_type.File acc rules_here.source_file_copies in
           add_targets Target_type.Directory acc rules_here.by_directory_targets
         | Under_directory_target _ -> All_targets.empty))
   >>| All_targets.reduce
@@ -131,16 +132,21 @@ let resolve_path path ~(setup : Dune_rules.Main.build_system)
     in
     Error (excluded_hint @ target_hint)
   in
-  let as_source_dir src =
-    Source_tree.find_dir src
-    >>| Option.map ~f:(fun _ ->
+  let as_source_dir src ~contexts =
+    let+ exists =
+      Memo.List.exists contexts ~f:(fun context ->
+        let dir = Path.Build.append_source (Context.build_dir context) src in
+        Dune_rules.Pkg_rules.source_tree_dir ~dir >>| Option.is_some)
+    in
+    Option.some_if
+      exists
       [ Request.Alias
           (Alias.in_dir
              ~name:Dune_engine.Alias.Name.default
              ~recursive:true
-             ~contexts:setup.contexts
+             ~contexts
              path)
-      ])
+      ]
   in
   let matching_targets src =
     Memo.parallel_map setup.contexts ~f:(fun ctx ->
@@ -164,17 +170,17 @@ let resolve_path path ~(setup : Dune_rules.Main.build_system)
     matching_targets src
     >>= (function
      | [] ->
-       as_source_dir src
+       as_source_dir src ~contexts:setup.contexts
        >>= (function
         | Some res -> Memo.return (Ok res)
         | None -> can't_build ~src path)
      | l -> Memo.return (Ok l))
-  | In_build_dir (_ctx, src) ->
+  | In_build_dir (ctx, src) ->
     matching_target ()
     >>= (function
      | Some res -> Memo.return (Ok res)
      | None ->
-       as_source_dir src
+       as_source_dir src ~contexts:[ ctx ]
        >>= (function
         | Some res -> Memo.return (Ok res)
         | None -> can't_build ~src path))

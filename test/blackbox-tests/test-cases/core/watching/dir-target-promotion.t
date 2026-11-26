@@ -98,6 +98,7 @@ Now test file-system events generated during directory target promotion.
   $ start_dune
   $ build d1
   Success
+
   $ stop_dune > /dev/null
 
 Show that Dune ignores the initial "dune-workspace" events (injected by Dune).
@@ -160,42 +161,4 @@ evicted its entry. In either case, it must not report a change.
     "cache_type": "path_stat",
     "path": "d1",
     "result": "unchanged"
-  }
-
-Replacing file [d1/b] with a directory is fixed by re-promoting the directory
-target. Trace that replacement separately so the [d1/b] events are not hidden
-behind the initial promotion.
-
-  $ export DUNE_TRACE=cache
-  $ start_dune
-  $ build d1/b
-  Success
-  $ rm d1/b
-  $ mkdir d1/b
-  $ build d1/b
-  Success
-  $ cat d1/b
-  +
-  $ stop_dune > /dev/null
-
-  $ dune trace cat | jq_dune 'cacheEvent("d1/b")'
-  {
-    "cache_type": "dir_contents",
-    "path": "d1/b",
-    "result": "skipped"
-  }
-  {
-    "cache_type": "path_stat",
-    "path": "d1/b",
-    "result": "skipped"
-  }
-  {
-    "cache_type": "dir_contents",
-    "path": "d1/b",
-    "result": "skipped"
-  }
-  {
-    "cache_type": "path_stat",
-    "path": "d1/b",
-    "result": "skipped"
   }

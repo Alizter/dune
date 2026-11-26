@@ -46,7 +46,7 @@ missing sources, or build dependencies needed by their exported environment.
   > (build (run missing-program))
   > EOF
   $ build_pkg bar
-  $ test ! -e "$(get_build_pkg_dir not-needed)/target"
+  $ test ! -e "$(get_build_pkg_dir not-needed)/_install"
 
 Editing a lock input must rebuild the affected package.
 
@@ -58,33 +58,30 @@ Editing a lock input must rebuild the affected package.
   rebuilt foo
 
 Lock inputs are read as configuration during rule generation. Their contents
-are captured in actions without content-digesting source files. Staged lock
-files preserve binary contents and executable bits, including changes that
-leave the bytes unchanged.
+are captured in actions without content-digesting source files. They preserve
+binary contents and executable bits, including changes that leave the bytes
+unchanged. Removed inputs must not survive in the package's mount.
 
-  $ lock_copy=_build/_lock/dune.lock
+  $ foo_dir=$(get_build_pkg_dir foo)
   $ mkdir -p dune.lock/foo.files/sub
   $ printf 'payload\000tail\n' > dune.lock/foo.files/sub/data
   $ printf '#!/bin/sh\nexit 0\n' > dune.lock/foo.files/script
   $ chmod +x dune.lock/foo.files/script
   $ build_pkg foo
   rebuilt foo
-  $ cmp dune.lock/foo.files/sub/data "$lock_copy/foo.files/sub/data"
-  $ cmp dune.lock/foo.files/script "$lock_copy/foo.files/script"
-  $ test -x "$lock_copy/foo.files/script"
+  $ cmp dune.lock/foo.files/sub/data "$foo_dir/sub/data"
+  $ cmp dune.lock/foo.files/script "$foo_dir/script"
+  $ test -x "$foo_dir/script"
   $ dune internal digest-db dump 2>&1 | grep 'In_source_tree'
   [1]
   $ chmod -x dune.lock/foo.files/script
   $ build_pkg foo
   rebuilt foo
-  $ test ! -x "$lock_copy/foo.files/script"
-
-A removed input's staged copy is currently left behind in the _lock context:
-
+  $ test ! -x "$foo_dir/script"
   $ rm dune.lock/foo.files/sub/data
   $ build_pkg foo
   rebuilt foo
-  $ test -e "$lock_copy/foo.files/sub/data"
+  $ test ! -e "$foo_dir/sub/data"
 
 Binary lock payloads reach the installed package byte-for-byte.
 
@@ -103,7 +100,7 @@ Binary lock payloads reach the installed package byte-for-byte.
   $ build_pkg payload
   payload-ok
   $ payload_dir=$(get_build_pkg_dir payload)
-  $ cmp dune.lock/payload.files/sub/data "$payload_dir/target/share/payload/data"
+  $ cmp dune.lock/payload.files/sub/data "$payload_dir/_install/share/payload/data"
   $ build_pkg payload
 
 Changing bytes after the NUL must invalidate the package without changing
@@ -113,10 +110,11 @@ its metadata or the payload size.
   $ build_pkg payload
   payload-ok
   $ payload_dir=$(get_build_pkg_dir payload)
-  $ cmp dune.lock/payload.files/sub/data "$payload_dir/target/share/payload/data"
+  $ cmp dune.lock/payload.files/sub/data "$payload_dir/_install/share/payload/data"
 
-The build command is expanded before a missing source is reported, installing
-the dependency needed to expand its package variable.
+A missing source is reported before anything else of the package: its source
+decides how the package is built, so it is needed first. The dependency is not
+built.
 
   $ make_lockpkg source-error-dep <<EOF
   > (version dev)
@@ -131,16 +129,16 @@ the dependency needed to expand its package variable.
   $ build_pkg source-error > source-error.log 2>&1
   [1]
   $ grep -q 'does not exist' source-error.log
-  $ if test -d "$(get_build_pkg_dir source-error-dep)/target"; then
+  $ if test -d "$(get_build_pkg_dir source-error-dep)/_install"; then
   >   echo dependency-built-before-source-error
   > else
   >   echo source-rejected-first
   > fi
-  dependency-built-before-source-error
+  source-rejected-first
 
-Eager rule collection for directory-target discovery traverses unrelated
-package sources. The looping symlink in the external source masks the usual
-directory-target diagnostic. Neither package should be built.
+Rule collection for directory-target discovery does not traverse unrelated
+package sources: the looping symlink in the external source is never seen, and
+the usual diagnostic is reported. Neither package is built.
 
   $ mkdir query-project query-source
   $ ln -s loop query-source/loop
@@ -159,9 +157,9 @@ directory-target diagnostic. Neither package should be built.
   > (version dev)
   > (source (copy "$PWD/../query-source"))
   > EOF
-  $ target="$(get_build_pkg_dir requested)/target"
-  $ dune describe targets --context _private "$target" 2>&1 | censor
-  Error:
-  stat($PWD/../query-source/loop): Too many levels of symbolic links
+  $ target="$(get_build_pkg_dir requested)/_install"
+  $ dune describe targets --context default "$target" 2>&1 | censor
+  Error: Directory _build/default/.pkg/requested/_install is a directory
+  target. This command does not support the inspection of directory targets.
   [1]
   $ test ! -d "$target"
