@@ -52,7 +52,10 @@ val track_promoted_file_changes : Path.Source.t -> unit Memo.t
     events for the source may be ignored when all registered build-directory
     copies already have the same contents and executable bit, and there are no
     direct source readers for the path. *)
-val track_source_file_copy : src:Path.Source.t -> dst:Path.Build.t -> unit Memo.t
+val track_source_file_copy
+  :  src:Path.Outside_build_dir.t
+  -> dst:Path.Build.t
+  -> unit Memo.t
 
 (** Destination metadata remains valid until Dune removes or overwrites the
     copy. Source invalidation only discards source freshness information. *)
@@ -73,7 +76,10 @@ end
 
 (** Check whether a source-copy target is already up to date. This does not
     register a dependency. *)
-val source_file_copy_is_up_to_date : src:Path.Source.t -> dst:Path.Build.t -> bool
+val source_file_copy_is_up_to_date
+  :  src:Path.Outside_build_dir.t
+  -> dst:Path.Build.t
+  -> bool
 
 (** Digest an external file and declare a dependency on it, raising a user
     error if it is unavailable. *)

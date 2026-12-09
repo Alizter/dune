@@ -710,7 +710,7 @@ module Fs_cache = struct
   end
 end
 
-let source_file_copy_targets = Path.Source.Table.create 128
+let source_file_copy_targets = Path.Outside_build_dir.Table.create 128
 
 (* Watching and invalidating paths. *)
 module Watcher : sig
@@ -897,12 +897,9 @@ end = struct
      operation, or even better use [Fs_cache] tables in Memo directory, e.g. via
      [Memo.create_with_store]. *)
   let invalidate path =
-    (match path with
-     | Path.Outside_build_dir.In_source_dir src ->
-       Path.Source.Table.find source_file_copy_targets src
-       |> Option.iter ~f:(fun targets ->
-         Path.Build.Set.iter targets ~f:Source_file_copy_cache.invalidate)
-     | External _ -> ());
+    Path.Outside_build_dir.Table.find source_file_copy_targets path
+    |> Option.iter ~f:(fun targets ->
+      Path.Build.Set.iter targets ~f:Source_file_copy_cache.invalidate);
     let reason : Memo.Invalidation.Reason.t =
       Path_changed (Path.outside_build_dir path)
     in
@@ -1052,7 +1049,7 @@ let file_contents_equal src dst ~size =
 ;;
 
 let source_file_copy_is_up_to_date ~src ~dst =
-  let src_path = Path.source src in
+  let src_path = Path.outside_build_dir src in
   let dst_path = Path.build dst in
   let dst_stats =
     match Source_file_copy_cache.dst_stats dst with
@@ -1093,38 +1090,40 @@ let track_promoted_file_changes dst =
 
 let track_source_file_copy ~src ~dst =
   let targets =
-    match Path.Source.Table.find source_file_copy_targets src with
+    match Path.Outside_build_dir.Table.find source_file_copy_targets src with
     | None -> Path.Build.Set.singleton dst
     | Some targets -> Path.Build.Set.add targets dst
   in
-  Path.Source.Table.set source_file_copy_targets src targets;
-  Watcher.track_file_changes (In_source_dir src)
+  Path.Outside_build_dir.Table.set source_file_copy_targets src targets;
+  Watcher.track_file_changes src
 ;;
 
 let should_ignore_file_change_event path ~file_changed =
-  match path with
-  | Path.Outside_build_dir.External _ -> false
-  | In_source_dir src ->
-    if Path.Outside_build_dir.Table.mem direct_file_change_trackers path
-    then false
-    else (
-      let copies = Path.Source.Table.find source_file_copy_targets src in
-      let copies_are_up_to_date =
-        match copies with
-        | None -> true
-        | Some targets ->
-          Path.Build.Set.for_all targets ~f:(fun dst ->
-            source_file_copy_is_up_to_date ~src ~dst)
-      in
-      copies_are_up_to_date
-      &&
-      match Path.Source.Table.find promoted_files src with
-      | Some previous_stats ->
-        (match Stat.stat (Path.Source.to_string src) with
-         | stats ->
-           Cached_digest.Stats.equal previous_stats (Cached_digest.Stats.of_stat stats)
-         | exception Unix.Unix_error _ -> false)
-      | None -> file_changed && Option.is_some copies)
+  if Path.Outside_build_dir.Table.mem direct_file_change_trackers path
+  then false
+  else (
+    let copies = Path.Outside_build_dir.Table.find source_file_copy_targets path in
+    let copies_are_up_to_date =
+      match copies with
+      | None -> true
+      | Some targets ->
+        Path.Build.Set.for_all targets ~f:(fun dst ->
+          source_file_copy_is_up_to_date ~src:path ~dst)
+    in
+    let promoted_stats =
+      match path with
+      | In_source_dir src -> Path.Source.Table.find promoted_files src
+      | External _ -> None
+    in
+    copies_are_up_to_date
+    &&
+    match promoted_stats with
+    | Some previous_stats ->
+      (match Stat.stat (Path.Outside_build_dir.to_string path) with
+       | stats ->
+         Cached_digest.Stats.equal previous_stats (Cached_digest.Stats.of_stat stats)
+       | exception Unix.Unix_error _ -> false)
+    | None -> file_changed && Option.is_some copies)
 ;;
 
 (* CR-someday amokhov: It is unclear if we got the layers of abstraction right

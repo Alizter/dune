@@ -47,7 +47,7 @@ let files_in_source_tree_to_delete () = To_delete.get_db ()
 let promote_target_if_not_up_to_date ~src ~dst ~promote_source ~promote_until_clean =
   let open Fiber.O in
   let* () =
-    if Fs_memo.source_file_copy_is_up_to_date ~src:dst ~dst:src
+    if Fs_memo.source_file_copy_is_up_to_date ~src:(In_source_dir dst) ~dst:src
     then
       (* CR-someday amokhov: We skip promotion if [src] and [dst] have the same
          bytes and executable bit, but this only works if [src] has no artifact
