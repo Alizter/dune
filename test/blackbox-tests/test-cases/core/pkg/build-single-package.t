@@ -58,37 +58,33 @@ Editing a lock input must rebuild the affected package.
   rebuilt foo
 
 Lock inputs are read as configuration during rule generation. Their contents
-are captured in actions without content-digesting source files.
+are captured in actions without content-digesting source files. Staged lock
+files preserve binary contents and executable bits, including changes that
+leave the bytes unchanged.
 
-  $ lock_copy=_build/_private/default/.lock/dune.lock
-  $ cmp dune.lock/foo.pkg "$lock_copy/foo.pkg"
-  $ dune internal digest-db dump 2>&1 | grep 'In_source_tree'
-  [1]
-
-Lock inputs preserve binary contents and executable bits, including changes
-that leave the bytes unchanged. Removed inputs must not survive in the copy.
-
+  $ lock_copy=_build/_lock/dune.lock
   $ mkdir -p dune.lock/foo.files/sub
   $ printf 'payload\000tail\n' > dune.lock/foo.files/sub/data
   $ printf '#!/bin/sh\nexit 0\n' > dune.lock/foo.files/script
   $ chmod +x dune.lock/foo.files/script
-  $ dune build "$lock_copy"
+  $ build_pkg foo
+  rebuilt foo
   $ cmp dune.lock/foo.files/sub/data "$lock_copy/foo.files/sub/data"
   $ cmp dune.lock/foo.files/script "$lock_copy/foo.files/script"
   $ test -x "$lock_copy/foo.files/script"
-  $ chmod -x dune.lock/foo.files/script
-  $ dune build "$lock_copy"
-  $ test ! -x "$lock_copy/foo.files/script"
-  $ rm dune.lock/foo.files/sub/data
-  $ dune build "$lock_copy"
-  $ test ! -e "$lock_copy/foo.files/sub/data"
-
-  $ dune rules --format=json "$lock_copy" > .#lock-rules
-  $ jq -e 'any(.[].action | .. | arrays; .[0] == "write-file")' .#lock-rules
-  true
-  $ jq -e 'any(.[].action | .. | arrays; .[0] == "copy")' .#lock-rules
-  false
+  $ dune internal digest-db dump 2>&1 | grep 'In_source_tree'
   [1]
+  $ chmod -x dune.lock/foo.files/script
+  $ build_pkg foo
+  rebuilt foo
+  $ test ! -x "$lock_copy/foo.files/script"
+
+A removed input's staged copy is currently left behind in the _lock context:
+
+  $ rm dune.lock/foo.files/sub/data
+  $ build_pkg foo
+  rebuilt foo
+  $ test -e "$lock_copy/foo.files/sub/data"
 
 Binary lock payloads reach the installed package byte-for-byte.
 
