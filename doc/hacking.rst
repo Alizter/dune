@@ -310,6 +310,13 @@ And to load the profile:
 This profile might need to be updated from time to time, since the bootstrapped
 version of Dune may become stale. This can be done by running the first command.
 
+The default shell has everything needed to run every test. CI uses leaner
+shells, which you can use too:
+
+- ``nix develop .#core`` for the core tests (``make test-core``).
+- ``nix develop .#<shard>`` for the core tests and one shard
+  (``make test-<shard>``), see :ref:`tests-and-ci`.
+
 We have the following shells for specific tasks:
 
 - ``nix develop .#fp`` for the default development environment with OCaml frame
