@@ -1127,6 +1127,7 @@ let source_copy ~src ~dst ~start ~stop ~result =
     | `Already_up_to_date -> "already_up_to_date"
     | `Cached -> "cached"
     | `Copied -> "copied"
+    | `Linked -> "linked"
   in
   let args =
     [ "src", Arg.path src; "dst", Arg.build_path dst; "result", Arg.string result ]

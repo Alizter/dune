@@ -200,33 +200,77 @@ module Source_file_copy = struct
       (Pp.textf "File unavailable: %s" (Path.to_string_maybe_quoted src) :: details)
   ;;
 
+  let stat_src src =
+    match Stat.stat (Path.to_string src) with
+    | { kind = S_REG; _ } as stats -> stats
+    | { kind; _ } ->
+      User_error.raise
+        ~loc:(Loc.in_file src)
+        [ Pp.textf "File unavailable: %s" (Path.to_string_maybe_quoted src)
+        ; Digest_result.Error.pp (Unexpected_kind kind) src
+        ]
+    | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
+      raise_source_file_unavailable src exn
+  ;;
+
+  let stat_dst ~src ~dst =
+    match Stat.stat (Path.Build.to_string dst) with
+    | stats -> stats
+    | exception Unix.Unix_error (e, _, _) ->
+      User_error.raise
+        [ Pp.textf
+            "Failed to copy source file %s to %s: %s"
+            (Path.to_string_maybe_quoted src)
+            (Path.Build.to_string_maybe_quoted dst)
+            (Unix.error_message e)
+        ]
+  ;;
+
+  (* Unlinking rather than truncating matters: [dst] may be a hard link to a
+     build output. *)
+  let clear_dst dst =
+    Rule_cache.Workspace_local.remove_target dst;
+    Path.mkdir_p (Path.build (Path.Build.parent_exn dst));
+    match remove_target_file dst with
+    | Ok () -> ()
+    | Error exn -> Exn.reraise exn
+  ;;
+
+  (* A build output is read-only and never modified in place, so its copy
+     shares its inode and its digest. The copy is up to date exactly when it is
+     still a link to [src]. *)
+  let link ~src ~dst =
+    let (_ : Stat.t) = stat_src src in
+    (* [Unix.stat] rather than [Stat.stat]: on Windows the latter reports
+       inode 0 for every file. *)
+    let src_id = Unix.stat (Path.to_string src) in
+    let start = Time.now () in
+    let result =
+      match Unix.stat (Path.Build.to_string dst) with
+      | { st_dev; st_ino; _ } when st_dev = src_id.st_dev && st_ino = src_id.st_ino ->
+        `Cached
+      | (_ : Unix.stats) | (exception Unix.Unix_error _) ->
+        clear_dst dst;
+        Io.portable_hardlink ~overwrite:false ~src ~dst:(Path.build dst);
+        `Linked
+    in
+    let stop = Time.now () in
+    Dune_trace.emit Source_copy (fun () ->
+      Dune_trace.Event.source_copy ~src ~dst ~start ~stop ~result)
+  ;;
+
   let build ~src ~dst =
     Memo.of_reproducible_fiber
     @@
     let dst_path = Path.build dst in
-    let src_stats =
-      match Stat.stat (Path.to_string src) with
-      | { kind = S_REG; _ } as stats -> stats
-      | { kind; _ } ->
-        User_error.raise
-          ~loc:(Loc.in_file src)
-          [ Pp.textf "File unavailable: %s" (Path.to_string_maybe_quoted src)
-          ; Digest_result.Error.pp (Unexpected_kind kind) src
-          ]
-      | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-        raise_source_file_unavailable src exn
-    in
+    let src_stats = stat_src src in
     let cached_digest = Fs_memo.Source_file_copy_cache.find ~src ~dst ~src_stats in
     let start = Time.now () in
     let result =
       match cached_digest with
       | Some _ -> `Cached
       | None ->
-        Rule_cache.Workspace_local.remove_target dst;
-        Path.mkdir_p (Path.build (Path.Build.parent_exn dst));
-        (match remove_target_file dst with
-         | Ok () -> ()
-         | Error exn -> Exn.reraise exn);
+        clear_dst dst;
         (match
            Io.copy_file
              ~overwrite:false
@@ -251,18 +295,7 @@ module Source_file_copy = struct
     match cached_digest with
     | Some digest -> Fiber.return digest
     | None ->
-      let dst_stats =
-        match Stat.stat (Path.to_string dst_path) with
-        | stats -> stats
-        | exception Unix.Unix_error (e, _, _) ->
-          User_error.raise
-            [ Pp.textf
-                "Failed to copy source file %s to %s: %s"
-                (Path.to_string_maybe_quoted src)
-                (Path.Build.to_string_maybe_quoted dst)
-                (Unix.error_message e)
-            ]
-      in
+      let dst_stats = stat_dst ~src ~dst in
       let open Fiber.O in
       let+ result =
         Digest.Stats_for_digest.of_time_stat dst_stats
@@ -1064,13 +1097,15 @@ and build_file_impl path =
   Load_rules.get_rule_or_source_copy_exn path
   >>= function
   | Load_rules.Source_file_copy src ->
-    let* () =
-      match Path.destruct_build_dir src with
-      | `Inside _ -> build_file_digest src >>| fun (_ : Digest.t) -> ()
-      | `Outside src -> Fs_memo.track_source_file_copy ~src ~dst:path
-    in
-    let+ digest = Source_file_copy.build ~src ~dst:path in
-    digest, File_target
+    (match Path.destruct_build_dir src with
+     | `Inside _ ->
+       let+ digest = build_file_digest src in
+       Source_file_copy.link ~src ~dst:path;
+       digest, File_target
+     | `Outside outside ->
+       let* () = Fs_memo.track_source_file_copy ~src:outside ~dst:path in
+       let+ digest = Source_file_copy.build ~src ~dst:path in
+       digest, File_target)
   | Rule rule ->
     let* { facts = _; targets } =
       Memo.push_stack_frame
