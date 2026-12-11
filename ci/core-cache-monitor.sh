@@ -22,10 +22,10 @@ case "$1" in
         "$(git rev-parse HEAD)" "$db" "$RUNNER_NAME" "$ImageVersion"
       sha256sum flake.lock flake.nix Makefile dune-project \
         .github/workflows/workflow.yml "$HOME/.config/dune/config"
-      git ls-tree -r HEAD -- . ':!otherlibs/dune-monitor' | sha256sum
+      git ls-files -s -- . ':!otherlibs/dune-monitor' | sha256sum
       lscpu
     } | tee "$evidence/inputs.txt"
-    git ls-tree -r HEAD -- . ':!otherlibs/dune-monitor' > "$evidence/core-inputs.txt"
+    git ls-files -s -- . ':!otherlibs/dune-monitor' > "$evidence/core-inputs.txt"
     ;;
   realise)
     nix develop -i -k HOME -s CI true .#core -c bash -c '
