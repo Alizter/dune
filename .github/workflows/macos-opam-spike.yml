@@ -1,0 +1,95 @@
+name: macOS opam comparison
+on:
+  push:
+    branches: [spike-macos-opam-12e475-d7]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'Alizter/dune'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [baseline, A, B]
+    defaults:
+      run:
+        shell: bash
+    env:
+      LEG: ${{ matrix.leg }}
+      APT_UPDATE: 'false'
+      RUN_TESTS: 'true'
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: gc.autoDetach
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: maintenance.autoDetach
+      GIT_CONFIG_VALUE_1: 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 12e475105163903efff2960e4d1d8c71cbf2f92c
+          persist-credentials: false
+      - name: Prepare
+        run: |
+          git rev-parse HEAD
+          test "$(uname -m)" = arm64
+          test ! -e _opam
+          bash ci/opam-ci.sh prepare
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.5.x
+          cache: false
+      - name: Setup
+        run: |
+          bash ci/opam-ci.sh setup 3.26.0
+          opam list --installed --columns=package --color=never
+          opam pin list
+      - name: Release
+        run: opam exec -- make release
+      - name: Dependencies
+        run: |
+          # Change only the install arguments, outside the checkout.
+          python3 - <<'PY'
+          import os, pathlib
+          script = pathlib.Path('ci/opam-ci.sh').read_text()
+          if os.environ['LEG'] == 'A':
+              packages = sorted(p.stem for p in pathlib.Path('opam').glob('*.opam'))
+              packages.remove('dune-monitor')
+              old = 'opam install . --deps-only --with-test'
+              new = 'opam install ' + ' '.join(packages) + ' --deps-only --with-test'
+          elif os.environ['LEG'] == 'B':
+              old = 'opam install ocamlfind '
+              new = 'opam install ocamlfind cmdliner '
+          if os.environ['LEG'] != 'baseline':
+              assert script.count(old) == 1
+              print(new)
+              script = script.replace(old, new)
+          (pathlib.Path(os.environ['RUNNER_TEMP']) / 'deps.sh').write_text(script)
+          PY
+          bash "$RUNNER_TEMP/deps.sh" deps
+      - name: Formatter
+        if: matrix.leg != 'B'
+        run: |
+          opam exec -- make install-ocamlformat
+          opam exec -- ocamlformat --version
+      - name: Inventory
+        run: |
+          opam pin list
+          opam list --installed --columns=package --color=never
+          opam exec -- ocamlfind query cmdliner
+          opam exec -- which codesign sigtool
+          if [ "$LEG" = B ] && opam exec -- which ocamlformat; then
+            exit 1
+          fi
+      - name: Core
+        run: opam exec -- make test-core
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: trace-${{ matrix.leg }}-${{ github.run_attempt }}
+          path: _build/trace.csexp
+          if-no-files-found: error
+          retention-days: 7
