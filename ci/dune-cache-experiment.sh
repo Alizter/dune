@@ -19,11 +19,17 @@ stats() {
 case "$1" in
   db-path) realpath "$db" ;;
   prepare)
+    test ! -e _build
+    printf 'Source: %s\n' "$(git rev-parse HEAD)"
+    printf 'Setup: '
+    sha256sum flake.nix flake.lock
     mkdir -p "$db/files"
     test -z "$(find "$db" -type f -print -quit)"
     probe=$(mktemp "$db/probe.XXXXXX")
     ln "$probe" "$PWD/.hardlink-probe"
     rm "$probe" "$PWD/.hardlink-probe"
+    printf 'Cache: %s; workspace device: %s; cache device: %s\n' \
+      "$db" "$(stat -c %d .)" "$(stat -c %d "$db")"
     ;;
   core|menhir|odoc)
     make _boot/dune.exe

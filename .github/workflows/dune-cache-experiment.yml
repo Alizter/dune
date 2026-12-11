@@ -1,11 +1,16 @@
-name: Dune build cache experiment
+name: Dune cross-commit cache experiment
 
 on:
   push:
-    branches: [experiment-dune-build-cache]
+    branches: [experiment-dune-cache-cross-commit]
 
+# This branch stands in for trusted main; it never accepts PR inputs.
+# Production PRs also enforce their existing workflow's cache-mode: read.
 permissions:
   contents: read
+
+env:
+  PRODUCER_SHA: 9828142c939f16c30b022b3c9d40ddb6a9405653
 
 defaults:
   run:
@@ -13,31 +18,47 @@ defaults:
 
 jobs:
   prime:
-    if: github.repository == 'Alizter/dune'
+    if: >-
+      github.repository == 'Alizter/dune' &&
+      github.ref == 'refs/heads/experiment-dune-cache-cross-commit' &&
+      github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     outputs:
       key: ${{ steps.snapshot.outputs.key }}
       db: ${{ steps.snapshot.outputs.db }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preserve the driver outside the source checkout
+        run: cp ci/dune-cache-experiment.sh "$RUNNER_TEMP/cache-experiment.sh"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCER_SHA }}
+          persist-credentials: false
       - uses: ./.github/actions/nix-shell
       - name: Prepare empty cache and verify hardlinks
-        run: nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh prepare
+        run: nix develop -i -k HOME -s CI true -c bash "$RUNNER_TEMP/cache-experiment.sh" prepare
       - name: Run the core tests
-        run: nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh core
+        run: nix develop -i -k HOME -s CI true -c bash "$RUNNER_TEMP/cache-experiment.sh" core
       - uses: ./.github/actions/upload-trace
         if: ${{ !cancelled() }}
       - name: Trim to artifacts linked from the build tree
         id: snapshot
         run: |
-          nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh snapshot | tee -a "$GITHUB_STEP_SUMMARY"
-          db=$(bash ci/dune-cache-experiment.sh db-path)
+          echo "SAVE_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+          nix develop -i -k HOME -s CI true -c bash "$RUNNER_TEMP/cache-experiment.sh" snapshot | tee -a "$GITHUB_STEP_SUMMARY"
+          db=$(bash "$RUNNER_TEMP/cache-experiment.sh" db-path)
           echo "db=$db" >> "$GITHUB_OUTPUT"
-          echo "key=dune-db-experiment-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "key=dune-db-cross-commit-v1-$RUNNER_OS-$RUNNER_ARCH-$PRODUCER_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@v6
         with:
           path: ${{ steps.snapshot.outputs.db }}
           key: ${{ steps.snapshot.outputs.key }}
+      - name: Report trim and save overhead
+        run: |
+          echo "Trim + save: $(($(date +%s%3N) - SAVE_START)) ms" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the saved archive exists
         id: lookup
         uses: actions/cache/restore@v6
@@ -55,20 +76,32 @@ jobs:
   compare:
     needs: prime
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         shard: [menhir, odoc]
         cache: [cold, restored]
+        consumer:
+          - 2f4de9ae5f9d27485b5d97b5ee867108e6af4080
     name: ${{ matrix.shard }} (${{ matrix.cache }})
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preserve the driver outside the source checkout
+        run: cp ci/dune-cache-experiment.sh "$RUNNER_TEMP/cache-experiment.sh"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.consumer }}
+          persist-credentials: false
       - uses: ./.github/actions/nix-shell
       - name: Realise Nix shell and verify empty cache before timing
-        run: nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh prepare
+        run: nix develop -i -k HOME -s CI true -c bash "$RUNNER_TEMP/cache-experiment.sh" prepare
       - name: Start timing
-        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+        run: echo "START=$(date +%s%3N)" >> "$GITHUB_ENV"
       - name: Restore core's build cache
+        id: restore
         if: matrix.cache == 'restored'
         uses: actions/cache/restore@v6
         with:
@@ -78,10 +111,19 @@ jobs:
       - name: Run shard on a fresh checkout
         env:
           SHARD: ${{ matrix.shard }}
+          MODE: ${{ matrix.cache }}
+          EXPECTED_KEY: ${{ needs.prime.outputs.key }}
+          MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+          EXACT_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
-          start_build=$(date +%s)
-          nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh "$SHARD"
-          end=$(date +%s)
-          echo "Build: $((end - start_build)) s; including restore: $((end - START)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ $MODE == restored ]]; then
+            test "$EXACT_HIT" = true
+            test "$MATCHED_KEY" = "$EXPECTED_KEY"
+          fi
+          echo "Producer: $PRODUCER_SHA; consumer: $(git rev-parse HEAD); restored key: $MATCHED_KEY" | tee -a "$GITHUB_STEP_SUMMARY"
+          start_build=$(date +%s%3N)
+          nix develop -i -k HOME -s CI true -c bash "$RUNNER_TEMP/cache-experiment.sh" "$SHARD"
+          end=$(date +%s%3N)
+          echo "Build: $((end - start_build)) ms; including restore: $((end - START)) ms" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/upload-trace
         if: ${{ !cancelled() }}
