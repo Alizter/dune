@@ -46,9 +46,7 @@ case "$1" in
     nix develop -i -k HOME -s CI true .#core -c make test-core
     end=$(date +%s%3N)
     {
-      sha256sum _boot/dune.exe _build/default/bin/main.exe \
-        _build/install/default/bin/dune
-      readlink -f _build/install/default/bin/dune
+      sha256sum _boot/dune.exe _build/default/bin/main.exe
       stat -c '%d:%i %h %n' _build/default/bin/main.exe
       _boot/dune.exe --version
       _build/default/bin/main.exe --version
