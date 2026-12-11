@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.snapshot.outputs.key }}
+      db: ${{ steps.snapshot.outputs.db }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/nix-shell
@@ -30,11 +31,26 @@ jobs:
         id: snapshot
         run: |
           nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh snapshot | tee -a "$GITHUB_STEP_SUMMARY"
+          db=$(bash ci/dune-cache-experiment.sh db-path)
+          echo "db=$db" >> "$GITHUB_OUTPUT"
           echo "key=dune-db-experiment-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/save@v6
         with:
-          path: ${{ github.workspace }}/../dune-cache-home/.cache/dune/db
+          path: ${{ steps.snapshot.outputs.db }}
           key: ${{ steps.snapshot.outputs.key }}
+      - name: Verify the saved archive exists
+        id: lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.snapshot.outputs.db }}
+          key: ${{ steps.snapshot.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: Require an exact archive hit
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          echo '::error::The core cache save did not produce an exact-key archive.'
+          exit 1
 
   compare:
     needs: prime
@@ -56,7 +72,7 @@ jobs:
         if: matrix.cache == 'restored'
         uses: actions/cache/restore@v6
         with:
-          path: ${{ github.workspace }}/../dune-cache-home/.cache/dune/db
+          path: ${{ needs.prime.outputs.db }}
           key: ${{ needs.prime.outputs.key }}
           fail-on-cache-miss: true
       - name: Run shard on a fresh checkout
@@ -66,6 +82,6 @@ jobs:
           start_build=$(date +%s)
           nix develop -i -k HOME -s CI true -c bash ci/dune-cache-experiment.sh "$SHARD"
           end=$(date +%s)
-          echo "Build: $((end - start_build)) s; including restore: $((end - START)) s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Build: $((end - start_build)) s; including restore: $((end - START)) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/upload-trace
         if: ${{ !cancelled() }}

@@ -17,6 +17,7 @@ stats() {
 }
 
 case "$1" in
+  db-path) realpath "$db" ;;
   prepare)
     mkdir -p "$db/files"
     test -z "$(find "$db" -type f -print -quit)"
