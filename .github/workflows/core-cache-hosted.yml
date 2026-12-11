@@ -1,0 +1,139 @@
+name: Core cache hosted comparison
+
+on:
+  push:
+    branches: [experiment-core-cache-17797-base-v1]
+  pull_request:
+    branches: [experiment-core-cache-17797-base-v1]
+    types: [opened, synchronize]
+
+cache-mode: read
+permissions:
+  contents: read
+
+env:
+  PRODUCER_SHA: 432ad3ceec47b0a008982e6f648e41747179ea76
+  CONSUMER_SHA: 4b5617b13cfa005aaf22910930f0bc56ff1ad15e
+  PR_WORKFLOW_SHA: b971b4e517d01c48bbd1eb9fa6c036dac9fe0e3d
+  CACHE_KEY: core-hosted-17797-v1-Linux-X64-432ad3ceec47b0a008982e6f648e41747179ea76
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  producer:
+    if: >-
+      github.repository == 'Alizter/dune' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/experiment-core-cache-17797-base-v1'
+    cache-mode: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          cp ci/core-cache-hosted.sh "$RUNNER_TEMP/driver.sh"
+          echo "Workflow: $GITHUB_SHA; PR workflow: $PR_WORKFLOW_SHA"
+          echo "SETUP_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCER_SHA }}
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Prepare canonical empty cache
+        run: bash "$RUNNER_TEMP/driver.sh" prepare producer
+      - name: Realise core shell
+        run: nix develop -i -k HOME -s CI true .#core -c true
+      - name: Run full core tests with cold bootstrap
+        run: bash "$RUNNER_TEMP/driver.sh" test producer
+      - name: Preserve raw build trace
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-producer
+          path: |
+            _build/trace.csexp
+            /tmp/core-hosted-metrics.json
+          if-no-files-found: error
+      - name: Trim linked cache
+        run: |
+          echo "SAVE_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/driver.sh" trim
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/../dune-core-cache/db
+          key: ${{ env.CACHE_KEY }}
+      - name: Report save overhead
+        run: |
+          echo "trim_save_ms=$(($(date +%s%3N) - SAVE_START))" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/restore@v6
+        id: verify
+        with:
+          path: ${{ github.workspace }}/../dune-core-cache/db
+          key: ${{ env.CACHE_KEY }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - run: test '${{ steps.verify.outputs.cache-hit }}' = true
+
+  consumer:
+    if: >-
+      github.repository == 'Alizter/dune' &&
+      github.event_name == 'pull_request'
+    cache-mode: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1, 2]
+        mode: [baseline, restored]
+    name: core ${{ matrix.mode }} pair ${{ matrix.pair }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          cp ci/core-cache-hosted.sh "$RUNNER_TEMP/driver.sh"
+          echo "Workflow: $GITHUB_SHA; PR workflow: $PR_WORKFLOW_SHA"
+          echo "SETUP_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CONSUMER_SHA }}
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Prepare canonical empty cache
+        run: bash "$RUNNER_TEMP/driver.sh" prepare '${{ matrix.mode }}'
+      - name: Realise core shell
+        run: nix develop -i -k HOME -s CI true .#core -c true
+      - name: Begin restore timing
+        run: echo "RESTORE_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - name: Restore trusted base cache
+        id: restore
+        if: matrix.mode == 'restored'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/../dune-core-cache/db
+          key: ${{ env.CACHE_KEY }}
+          fail-on-cache-miss: true
+      - name: Run full core tests with cold bootstrap
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          if [[ '${{ matrix.mode }}' == restored ]]; then
+            test "$HIT" = true
+            test "$MATCHED_KEY" = "$CACHE_KEY"
+          fi
+          bash "$RUNNER_TEMP/driver.sh" test '${{ matrix.mode }}'
+      - name: Preserve raw build trace
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-${{ matrix.mode }}-${{ matrix.pair }}
+          path: |
+            _build/trace.csexp
+            /tmp/core-hosted-metrics.json
+          if-no-files-found: error
