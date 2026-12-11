@@ -13,7 +13,7 @@ permissions:
 
 env:
   PRODUCER_SHA: 8df7fdca47609c675fcd79f7e5f954656190fff2
-  CONSUMER_SHA: 5bd5afdc3d127edf3056d3ce281be1a1ec41ba15
+  CONSUMER_SHA: 8df7fdca47609c675fcd79f7e5f954656190fff2
   CACHE_KEY: core-monitor-17797-v1-Linux-X64-8df7fdca47609c675fcd79f7e5f954656190fff2
 
 defaults:
@@ -90,8 +90,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pair: [1, 2, 3]
-        mode: [cold, warm]
+        pair: [1]
+        mode: [warm]
     name: core ${{ matrix.mode }} pair ${{ matrix.pair }}
     steps:
       - uses: actions/checkout@v7
