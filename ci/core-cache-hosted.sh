@@ -10,6 +10,7 @@ case "$1" in
     test -z "${DUNE_CACHE_ROOT:-}${DUNE_TRACE:-}${XDG_CACHE_HOME:-}"
     mkdir -p "$db" "$HOME/.cache/dune" "$HOME/.config/dune" _build
     ln -sT "$db" "$HOME/.cache/dune/db"
+    echo "db=$db" >> "$GITHUB_OUTPUT"
     probe=$(mktemp "$db/probe.XXXXXX")
     ln "$probe" _build/.cache-hardlink-probe
     rm "$probe" _build/.cache-hardlink-probe

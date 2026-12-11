@@ -14,7 +14,7 @@ permissions:
 env:
   PRODUCER_SHA: 432ad3ceec47b0a008982e6f648e41747179ea76
   CONSUMER_SHA: 4b5617b13cfa005aaf22910930f0bc56ff1ad15e
-  PR_WORKFLOW_SHA: b971b4e517d01c48bbd1eb9fa6c036dac9fe0e3d
+  PR_WORKFLOW_SHA: e51ec8cdca3fb0073d77443c6efc64f0e1030ce4
   CACHE_KEY: core-hosted-17797-v1-Linux-X64-432ad3ceec47b0a008982e6f648e41747179ea76
 
 defaults:
@@ -44,6 +44,7 @@ jobs:
           persist-credentials: false
       - uses: nixbuild/nix-quick-install-action@v35
       - name: Prepare canonical empty cache
+        id: cache
         run: bash "$RUNNER_TEMP/driver.sh" prepare producer
       - name: Realise core shell
         run: nix develop -i -k HOME -s CI true .#core -c true
@@ -64,7 +65,7 @@ jobs:
           bash "$RUNNER_TEMP/driver.sh" trim
       - uses: actions/cache/save@v6
         with:
-          path: ${{ github.workspace }}/../dune-core-cache/db
+          path: ${{ steps.cache.outputs.db }}
           key: ${{ env.CACHE_KEY }}
       - name: Report save overhead
         run: |
@@ -72,7 +73,7 @@ jobs:
       - uses: actions/cache/restore@v6
         id: verify
         with:
-          path: ${{ github.workspace }}/../dune-core-cache/db
+          path: ${{ steps.cache.outputs.db }}
           key: ${{ env.CACHE_KEY }}
           lookup-only: true
           fail-on-cache-miss: true
@@ -105,6 +106,7 @@ jobs:
           persist-credentials: false
       - uses: nixbuild/nix-quick-install-action@v35
       - name: Prepare canonical empty cache
+        id: cache
         run: bash "$RUNNER_TEMP/driver.sh" prepare '${{ matrix.mode }}'
       - name: Realise core shell
         run: nix develop -i -k HOME -s CI true .#core -c true
@@ -115,7 +117,7 @@ jobs:
         if: matrix.mode == 'restored'
         uses: actions/cache/restore@v6
         with:
-          path: ${{ github.workspace }}/../dune-core-cache/db
+          path: ${{ steps.cache.outputs.db }}
           key: ${{ env.CACHE_KEY }}
           fail-on-cache-miss: true
       - name: Run full core tests with cold bootstrap
