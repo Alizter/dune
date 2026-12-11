@@ -48,9 +48,15 @@ case "$1" in
     {
       sha256sum _boot/dune.exe _build/default/bin/main.exe
       stat -c '%d:%i %h %n' _build/default/bin/main.exe
+      for binding in _build/_private/default/.binaries/*/dune; do
+        test "$binding" -ef _build/default/bin/main.exe
+        readlink "$binding"
+        sha256sum "$binding"
+      done
       _boot/dune.exe --version
       _build/default/bin/main.exe --version
     } | tee "$evidence/binaries.txt"
+    cp _boot/build_info__Build_info_data.ml "$evidence/bootstrap-build-info.ml"
     jq -n --arg mode "$2" --arg source "$(git rev-parse HEAD)" \
       --arg key "$CACHE_KEY" --arg ref "$GITHUB_REF" \
       --arg workflow "$GITHUB_SHA" --arg image "$ImageVersion" \
