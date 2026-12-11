@@ -1,0 +1,140 @@
+name: Core cache monitor-only comparison
+
+on:
+  push:
+    branches: [experiment-core-monitor-17797-base-v1]
+  pull_request:
+    branches: [experiment-core-monitor-17797-base-v1]
+    types: [opened, synchronize]
+
+cache-mode: read
+permissions:
+  contents: read
+
+env:
+  PRODUCER_SHA: 8df7fdca47609c675fcd79f7e5f954656190fff2
+  CONSUMER_SHA: 5bd5afdc3d127edf3056d3ce281be1a1ec41ba15
+  CACHE_KEY: core-monitor-17797-v1-Linux-X64-8df7fdca47609c675fcd79f7e5f954656190fff2
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  producer:
+    if: >-
+      github.repository == 'Alizter/dune' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/experiment-core-monitor-17797-base-v1'
+    cache-mode: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          cp ci/core-cache-monitor.sh "$RUNNER_TEMP/driver.sh"
+          echo "Workflow: $GITHUB_SHA"
+          echo "SETUP_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCER_SHA }}
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Prepare canonical empty cache
+        id: cache
+        run: bash "$RUNNER_TEMP/driver.sh" prepare producer
+      - name: Realise and fingerprint core shell
+        run: bash "$RUNNER_TEMP/driver.sh" realise
+      - name: Run full core tests with cold bootstrap
+        run: bash "$RUNNER_TEMP/driver.sh" test producer
+      - name: Trim linked cache
+        run: |
+          echo "SAVE_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/driver.sh" trim
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.cache.outputs.db }}
+          key: ${{ env.CACHE_KEY }}
+      - name: Report save overhead
+        run: |
+          echo "trim_save_ms=$(($(date +%s%3N) - SAVE_START))" \
+            | tee "$RUNNER_TEMP/core-monitor-evidence/save.txt" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/restore@v6
+        id: verify
+        with:
+          path: ${{ steps.cache.outputs.db }}
+          key: ${{ env.CACHE_KEY }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - run: test '${{ steps.verify.outputs.cache-hit }}' = true
+      - name: Preserve raw evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-producer
+          path: |
+            _build/trace.csexp
+            ${{ runner.temp }}/core-monitor-evidence/
+          if-no-files-found: error
+
+  consumer:
+    if: >-
+      github.repository == 'Alizter/dune' &&
+      github.event_name == 'pull_request'
+    cache-mode: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1, 2, 3]
+        mode: [cold, warm]
+    name: core ${{ matrix.mode }} pair ${{ matrix.pair }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          cp ci/core-cache-monitor.sh "$RUNNER_TEMP/driver.sh"
+          echo "Workflow: $GITHUB_SHA"
+          echo "SETUP_START=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CONSUMER_SHA }}
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@v35
+      - name: Prepare canonical empty cache
+        id: cache
+        run: bash "$RUNNER_TEMP/driver.sh" prepare '${{ matrix.mode }}'
+      - name: Realise and fingerprint core shell
+        run: bash "$RUNNER_TEMP/driver.sh" realise
+      - name: Restore trusted base cache
+        id: restore
+        if: matrix.mode == 'warm'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.cache.outputs.db }}
+          key: ${{ env.CACHE_KEY }}
+          fail-on-cache-miss: true
+      - name: Run full core tests with cold bootstrap
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          if [[ '${{ matrix.mode }}' == warm ]]; then
+            test "$HIT" = true
+            test "$MATCHED_KEY" = "$CACHE_KEY"
+          fi
+          bash "$RUNNER_TEMP/driver.sh" test '${{ matrix.mode }}'
+      - name: Preserve raw evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw-${{ matrix.mode }}-${{ matrix.pair }}
+          path: |
+            _build/trace.csexp
+            ${{ runner.temp }}/core-monitor-evidence/
+          if-no-files-found: error
