@@ -13,7 +13,10 @@ order to keep the project in a good state and pleasant to work on for everybody.
 Dependencies
 ============
 
-To create a directory-local opam switch with the dependencies necessary to build the tests, run:
+Installing Dune with opam requires OCaml 4.14 or later in the active switch.
+The test suite requires OCaml 5.5 or later.
+
+To create a directory-local opam switch for all workspace packages, run:
 
 .. code:: console
 
@@ -21,9 +24,11 @@ To create a directory-local opam switch with the dependencies necessary to build
 
 This can also be used to keep the switch updated when dependencies change.
 
-The ``Makefile`` also has a ``make dev-deps`` which will install just the
-dependencies used by tests. These are marked ``{ with-dev-setup }`` in Dune's
-opam file.
+In an existing switch, ``make dev-deps`` installs the root ``dune`` package's
+``with-test`` and ``with-dev-setup`` dependencies. These cover
+``@runtest-windows`` on Windows, ``@runtest-core`` on macOS, and the core
+and regular integration tests on Linux. On macOS and Linux, also run
+``make install-ocamlformat`` to install the version pinned in ``.ocamlformat``.
 
 Bootstrapping
 =============

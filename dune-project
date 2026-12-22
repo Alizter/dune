@@ -35,7 +35,52 @@
 (package
  (name dune)
  (synopsis "Fast, portable, and opinionated build system")
- ; The "depends" and "build" field are written in dune.opam.template
+ (depends
+  (base (and :with-test (<> :os win32)))
+  base-threads
+  base-unix
+  (cinaps (and :with-test (= :os linux)))
+  (conf-bash (and :with-test (<> :os win32)))
+  (conf-diffutils (and :with-test (<> :os win32)))
+  (conf-git (and :with-test (<> :os win32)))
+  (conf-git-daemon (and :with-test (<> :os win32)))
+  (conf-jq (and :with-test (<> :os win32)))
+  (conf-pkg-config (and :with-test (<> :os win32)))
+  (conf-timeout (and :with-test (<> :os win32)))
+  (conf-which (and :with-test (<> :os win32)))
+  (core_bench (and :with-dev-setup (= :os linux)))
+  (csexp (and :with-test (<> :os win32) (>= 1.5.0)))
+  (ctypes (and :with-test (= :os linux)))
+  (integers (and :with-test (= :os linux)))
+  (js_of_ocaml (and :with-test (= :os linux) (>= 6.4)))
+  (js_of_ocaml-compiler (and :with-test (= :os linux) (>= 6.4)))
+  (lwd (and :with-test (= :os linux) (>= 0.5)))
+  (lwt (and :with-test (<> :os win32) (>= 5.6.0)))
+  (mdx (and :with-test (= :os linux) (>= 2.3.0)))
+  (melange (and :with-test (= :os linux) (>= 7.0.0)))
+  (menhir (and :with-test (= :os linux)))
+  (nottui (and :with-test (= :os linux) (>= 0.5)))
+  (notty-community (and :with-test (= :os linux) (>= 0.2.4)))
+  (ocaml
+   (and
+    (>= 4.14)
+    (or
+     (not :with-test)
+     (>= 5.5.0))))
+  (ocamlfind (and :with-test (<> :os win32)))
+  ; The bootstrap doesn't build @doc. Comparing :with-test explicitly
+  ; prevents the opam generator from adding odoc for :with-doc.
+  (odoc (and (= :with-test true) (= :os linux) (>= 3.2.0)))
+  (pp (and :with-test (>= 2.0.0)))
+  (ppx_bench (and :with-dev-setup (= :os linux)))
+  (ppx_expect (and :with-test (>= v0.17)))
+  (ppx_inline_test (and :with-test (<> :os win32)))
+  (ppx_optcomp :with-test)
+  (ppx_quick_test (and :with-test (<> :os win32)))
+  (ppxlib (and :with-test (<> :os win32) (>= 0.37.0)))
+  (re :with-test)
+  (stdio (and :with-test (<> :os win32)))
+  (utop (and :with-test (= :os linux) (>= 2.6.0))))
  (conflicts
   (merlin (< 3.4.0))
   (ocaml-lsp-server (< 1.3.0))
