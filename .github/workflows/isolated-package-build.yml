@@ -104,7 +104,13 @@ jobs:
           packages: ${{ steps.discover.outputs.install_packages }}
         run: |
           for pkg in $packages; do
-            opam install "$pkg.dev" --with-test -y
+            # The root package runs no tests when opam builds it, and its test
+            # dependencies are built with Dune, so opam rejects the cycle.
+            if [[ "$pkg" == dune ]]; then
+              opam install "$pkg.dev" -y
+            else
+              opam install "$pkg.dev" --with-test -y
+            fi
             opam remove "$pkg.dev" --auto-remove -y
           done
 

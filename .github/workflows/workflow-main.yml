@@ -133,9 +133,8 @@ jobs:
         include:
           - name: Bootstrap with OCaml trunk (Nix)
             run: nix build .#dune-trunk
-          # Please keep the OCaml version of the .#bootstrap-check shell in
-          # sync with the lower bound in opam/dune.opam.template and
-          # boot/bootstrap.ml
+          # OCaml 4.02 only needs to run boot/bootstrap.ml. Installing Dune
+          # with opam requires OCaml 4.14 or later in the active switch.
           - name: Bootstrap with OCaml 4.02
             run: nix develop -i .#bootstrap-check -c make test-bootstrap-script
           - name: Bootstrap with OCaml 4.14
