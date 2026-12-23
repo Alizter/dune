@@ -141,6 +141,7 @@ jobs:
       matrix:
         include:
           - name: Bootstrap with OCaml trunk (Nix)
+            shell: bootstrap-check-trunk
             run: nix develop -i .#bootstrap-check-trunk -c make release
           # Please keep the OCaml version of the .#bootstrap-check shell in
           # sync with the lower bound in opam/dune.opam.template and
@@ -334,6 +335,7 @@ jobs:
           - { shell: rocq, limit: 500 }
           - { shell: rocq-native, limit: 500 }
           - { shell: bootstrap-check, limit: 100 }
+          - { shell: bootstrap-check-trunk, limit: 300 }
     runs-on: ubuntu-latest
     permissions:
       contents: read
