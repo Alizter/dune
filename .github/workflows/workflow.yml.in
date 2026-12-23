@@ -109,6 +109,15 @@ jobs:
           path: ${{ steps.dune-cache.outputs.db }}
           key: ${{ steps.dune-cache.outputs.key }}
 %%END%%
+%%BEGIN PR%%
+      - name: Upload the bootstrapped Dune for nix-shard
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dune-bootstrap
+          path: _boot/dune.exe
+          retention-days: 1
+%%END%%
       - uses: ./.github/actions/upload-trace
         if: ${{ !cancelled() }}
 
@@ -291,6 +300,24 @@ jobs:
       - uses: ./.github/actions/nix-shell
         with:
           shell: ${{ matrix.shell }}
+%%BEGIN PR%%
+      # Reuse the Dune that nix-test bootstrapped. It only links against glibc,
+      # which every dev shell takes from the same stdenv. If the download fails
+      # (e.g. in a rerun after the artifact expired), make bootstraps as usual.
+      # OxCaml bootstraps its own, to check that Dune bootstraps with OxCaml.
+      - name: Download the bootstrapped Dune
+        id: bootstrap
+        if: matrix.shell != 'ox'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: dune-bootstrap
+          path: ${{ runner.temp }}/dune-bootstrap
+      # Artifacts lose the executable bit; install sets it.
+      - name: Install the bootstrapped Dune
+        if: steps.bootstrap.outcome == 'success'
+        run: install -D "$RUNNER_TEMP/dune-bootstrap/dune.exe" _boot/dune.exe
+%%END%%
       - run: ${{ matrix.run }}
       - uses: ./.github/actions/upload-trace
         if: ${{ !cancelled() }}
