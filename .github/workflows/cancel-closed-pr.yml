@@ -1,0 +1,23 @@
+name: Cancel CI of closed PRs
+
+# Entering the concurrency group of a PR's CI run is what cancels that run. The
+# only job is always skipped, so this needs no runner. Never check out or run
+# anything here: pull_request_target runs in the context of the base repository.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  # Must evaluate to the same string as the group in workflow.yml.in.
+  group: "CI @ ${{ github.event.pull_request.head.label || github.head_ref }}"
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    name: Cancel
+    if: false
+    runs-on: ubuntu-slim
+    steps:
+      - run: exit 0

@@ -20,6 +20,8 @@ on:
 cache-mode: read
 
 concurrency:
+  # cancel-closed-pr.yml joins this group to cancel the run when the PR closes,
+  # so its group must evaluate to the same string.
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 

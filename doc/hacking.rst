@@ -273,8 +273,9 @@ requests) and ``workflow-main.yml`` (``main``) via ``ci/update_version.ml``;
 a ``runtest`` rule checks they are up to date.
 
 On pull requests, caches are read-only and the expensive jobs wait for the
-Linux Nix tests. On ``main``, every job runs at once, caches are populated and
-unused ones pruned (``ci/prune-caches.sh``).
+Linux Nix tests. Closing a pull request cancels its run
+(``cancel-closed-pr.yml``). On ``main``, every job runs at once, caches are
+populated and unused ones pruned (``ci/prune-caches.sh``).
 
 Jobs:
 
