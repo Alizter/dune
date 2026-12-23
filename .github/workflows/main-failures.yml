@@ -1,0 +1,46 @@
+# Keeps an issue open for each of the watched jobs that is failing on main.
+#
+# Limits: workflow_run fires once the whole main run has completed, not when
+# the watched job finishes. Cancelled runs are ignored.
+name: Main failures
+on:
+  workflow_run:
+    workflows: ["CI (main)"]
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+  issues: write
+# Every run recomputes the state of main, so it doesn't matter which of several
+# pending runs GitHub keeps.
+concurrency:
+  group: main-failures
+  cancel-in-progress: false
+jobs:
+  report:
+    name: Update issues
+    if: >-
+      github.repository == 'ocaml/dune' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ci
+      - name: Open and close issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          # The core tests, and the jobs that PRs don't run by default. One name
+          # per line, as shown by GitHub.
+          WATCHED: |
+            Tests (Nix) (ubuntu-latest)
+            Build (opam) (5.5.x, ubuntu-24.04)
+        run: ci/main-failures.sh
