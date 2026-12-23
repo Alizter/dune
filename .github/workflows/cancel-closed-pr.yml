@@ -4,7 +4,7 @@ name: Cancel CI of closed PRs
 # only job is always skipped, so this needs no runner. Never check out or run
 # anything here: pull_request_target runs in the context of the base repository.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions: {}
