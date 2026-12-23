@@ -168,7 +168,8 @@ jobs:
         # setup-ocaml fails to install musl-tools.
         include:
           # OCaml 5:
-          ## ubuntu (x86): build-only; tests covered by nix-test
+          ## ubuntu (x86): build-only; tests covered by nix-test. Pull requests
+          ## can request it (see main-jobs.yml.in).
           - ocaml-compiler: 5.5.x
             os: ubuntu-24.04
           ## macos (Apple Silicon)

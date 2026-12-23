@@ -276,6 +276,9 @@ On pull requests, caches are read-only and the expensive jobs wait for the
 Linux Nix tests. On ``main``, every job runs at once, caches are populated and
 unused ones pruned (``ci/prune-caches.sh``).
 
+The label ``run-main-jobs`` also runs the jobs that are otherwise ``main``
+only on a pull request (``.github/workflows/main-jobs.yml.in``).
+
 Jobs:
 
 * ``nix-test``: the core tests on Linux.
