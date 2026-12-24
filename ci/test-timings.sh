@@ -3,12 +3,13 @@
 # Report how long the cram tests that a pull request adds or changes take,
 # using the Dune traces of the CI jobs.
 #
-# Usage: ci/test-timings.sh summarize OUTPUT
+# Usage: ci/test-timings.sh extract OUTPUT
 #        ci/test-timings.sh baseline OUTPUT
 #        ci/test-timings.sh dashboard
 #
-#   summarize  Reduce the trace of the last Dune invocation to OUTPUT. Every
-#              CI job uploads this as dune-timings-<job>.
+#   extract    Extract the timings from the trace of the last Dune
+#              invocation to OUTPUT. Every CI job uploads this as
+#              dune-timings-<job>.
 #   baseline   On main: add the summaries of the workflow run GITHUB_RUN_ID to
 #              those of the previous runs, and write them to OUTPUT. This is
 #              uploaded as dune-baseline.
@@ -75,7 +76,7 @@ collect() {
   find "$1" -name '*.json' -exec cat {} + | jq -cs 'add // {}'
 }
 
-# Create and pin the comment, or edit it if it exists.
+# Create the comment, or edit it if it exists.
 publish() {
   if [ -n "$comment" ]; then
     gh api -X PATCH "repos/$GH_REPO/issues/comments/$comment" \
@@ -83,12 +84,10 @@ publish() {
   else
     comment=$(gh api "repos/$GH_REPO/issues/$pr/comments" \
       -F "body=@$1" --jq .id)
-    gh api -X PUT "repos/$GH_REPO/issues/comments/$comment/pin" > /dev/null \
-      || echo "::notice::Could not pin the comment."
   fi
 }
 
-summarize() {
+extract() {
   # The grep only spares jq from parsing the bulk of the events.
   ./_boot/dune.exe trace cat \
     | { grep -E '"cat":"(cram|build|config)"|"categories":\["cram"\]' || true; } \
@@ -170,11 +169,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 case "${1-}" in
-  summarize) summarize "$2" ;;
+  extract) extract "$2" ;;
   baseline) baseline "$2" ;;
   dashboard) dashboard ;;
   *)
-    echo "Usage: ci/test-timings.sh summarize OUTPUT | baseline OUTPUT | dashboard" >&2
+    echo "Usage: ci/test-timings.sh extract OUTPUT | baseline OUTPUT | dashboard" >&2
     exit 2
     ;;
 esac
