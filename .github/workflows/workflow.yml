@@ -21,7 +21,7 @@ cache-mode: read
 
 concurrency:
   # Keep in sync with cancel-closed-pr.yml.
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || '' }}"
   cancel-in-progress: true
 
 env:
@@ -40,6 +40,7 @@ jobs:
 
   nix-test:
     name: Tests (Nix)
+    if: github.event.action != 'edited' || github.event.changes.base
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +82,7 @@ jobs:
   # Checks that each run one command in a Nix dev shell.
   nix-check:
     name: ${{ matrix.name }}
+    if: github.event.action != 'edited' || github.event.changes.base
     strategy:
       fail-fast: false
       matrix:
