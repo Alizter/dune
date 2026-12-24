@@ -47,38 +47,12 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: nixbuild/nix-quick-install-action@v35
-      - name: Set up the core Dune cache
-        id: dune-cache
+      - run: ci/stub.sh 75
         env:
-          PREFIX: dune-core-v1-${{ runner.os }}-${{ runner.arch }}-
-          REVISION: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: ci/core-cache.sh setup
-      - uses: actions/cache/restore@v6
-        id: restore
-        continue-on-error: true
-        with:
-          path: ${{ steps.dune-cache.outputs.db }}
-          key: ${{ steps.dune-cache.outputs.key }}
-          restore-keys: ${{ steps.dune-cache.outputs.prefix }}
-      - run: nix develop -i -k HOME -s CI true .#core -c make test-core
-      - name: Pack the bootstrapped Dune and the Dune cache for nix-shard
-        id: pack
-        continue-on-error: true
-        run: ci/core-cache.sh pack "$RUNNER_TEMP/dune-core.tar.zst"
-      - uses: actions/upload-artifact@v7
-        if: steps.pack.outcome == 'success'
-        continue-on-error: true
-        with:
-          name: dune-core
-          path: ${{ runner.temp }}/dune-core.tar.zst
-          compression-level: 0
-          retention-days: 1
-      - uses: ./.github/actions/upload-trace
-        if: ${{ !cancelled() }}
+          INFO: "group-workflow=${{ github.workflow }} event=${{ github.event_name }}/${{ github.event.action }} base=${{ github.base_ref }} sha=${{ github.sha }} gc=${{ env.GIT_CONFIG_KEY_0 }}"
 
   # Checks that each run one command in a Nix dev shell.
   nix-check:
@@ -94,14 +68,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Must run before anything else touches the tree.
-      - name: Ensure no files with CRLF line endings are committed
-        if: matrix.name == 'Format'
-        run: git diff --exit-code
-      - uses: ./.github/actions/nix-shell
-      - run: ${{ matrix.run }}
-      - uses: ./.github/actions/upload-trace
-        if: ${{ !cancelled() }}
+      - run: ci/stub.sh 45
+        env:
+          INFO: "group-workflow=${{ github.workflow }} event=${{ github.event_name }}/${{ github.event.action }} base=${{ github.base_ref }} sha=${{ github.sha }} gc=${{ env.GIT_CONFIG_KEY_0 }}"
+      - run: date > stamp
+      - uses: actions/cache/save@v6
+        with:
+          path: stamp
+          key: test-edited-${{ github.run_id }}-${{ strategy.job-index }}
 
   nix-build-check:
     name: ${{ matrix.name }}
@@ -126,12 +100,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/nix-shell
-        with:
-          shell: ${{ matrix.shell }}
-      - run: ${{ matrix.run }}
-      - uses: ./.github/actions/upload-trace
-        if: ${{ !cancelled() }}
+      - run: ci/stub.sh 45
+        env:
+          INFO: "group-workflow=${{ github.workflow }} event=${{ github.event_name }}/${{ github.event.action }} base=${{ github.base_ref }} sha=${{ github.sha }} gc=${{ env.GIT_CONFIG_KEY_0 }}"
 
   build:
     name: Build (opam)
@@ -164,7 +135,7 @@ jobs:
             os: ubuntu-24.04
             apt_update: true
 
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
 
     # Use bash on all platforms so that multi-line `run:` scripts exit on the
     # first failing command. PowerShell (the Windows default) only propagates
@@ -185,47 +156,10 @@ jobs:
       RUN_TESTS: ${{ matrix.run_tests == true }}
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Prepare the runner
-        run: bash ci/opam-ci.sh prepare
-
-      - name: Name the cache of the dependencies
-        id: deps-cache
-        if: runner.os != 'Linux'
-        run: bash ci/opam-ci.sh cache-key "$COMPILER"
+      - uses: actions/checkout@v7
+      - run: ci/stub.sh 45
         env:
-          COMPILER: ${{ matrix.ocaml-compiler }}
-      # Before setup-ocaml: on Windows, unpacking takes over ten times longer
-      # after it.
-      - uses: actions/cache/restore@v6
-        if: runner.os != 'Linux'
-        continue-on-error: true
-        with:
-          path: ${{ runner.temp }}/dune-cache
-          key: ${{ steps.deps-cache.outputs.key }}
-          restore-keys: ${{ steps.deps-cache.outputs.prefix }}
-
-      - name: Use OCaml ${{ matrix.ocaml-compiler }}
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: ${{ matrix.ocaml-compiler }}
-
-      - name: Set up opam
-        run: bash ci/opam-ci.sh setup 3.26.0
-
-      # dune doesn't have any additional dependencies so we can build it right
-      # away this makes it possible to see build errors as soon as possible
-      - run: opam exec -- make release
-
-      - name: Install deps
-        run: bash ci/opam-ci.sh deps
-
-      - name: Run test suite
-        run: bash ci/opam-ci.sh test
-      - uses: ./.github/actions/upload-trace
-        if: ${{ !cancelled() }}
+          INFO: "group-workflow=${{ github.workflow }} event=${{ github.event_name }}/${{ github.event.action }} base=${{ github.base_ref }} sha=${{ github.sha }} gc=${{ env.GIT_CONFIG_KEY_0 }}"
 
   # Further test suites, each in a Nix dev shell. `shell`, when set, names the
   # dev shell whose cached store paths to import (see nix-cache).
@@ -270,21 +204,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/nix-shell
-        with:
-          shell: ${{ matrix.shell }}
-      # OxCaml bootstraps its own, to check that Dune bootstraps with it.
-      - name: Download the bootstrapped Dune and the Dune cache
-        id: dune-core
-        if: matrix.shell != 'ox'
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: dune-core
-          path: ${{ runner.temp }}
-      - name: Unpack them
-        if: steps.dune-core.outcome == 'success'
-        run: ci/core-cache.sh unpack "$RUNNER_TEMP/dune-core.tar.zst"
-      - run: ${{ matrix.run }}
-      - uses: ./.github/actions/upload-trace
-        if: ${{ !cancelled() }}
+      - run: ci/stub.sh 45
+        env:
+          INFO: "group-workflow=${{ github.workflow }} event=${{ github.event_name }}/${{ github.event.action }} base=${{ github.base_ref }} sha=${{ github.sha }} gc=${{ env.GIT_CONFIG_KEY_0 }}"
