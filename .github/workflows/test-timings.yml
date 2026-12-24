@@ -1,0 +1,44 @@
+name: Test timings
+
+# Keep a comment on pull requests that change cram tests, with the timings of
+# those tests. It is updated as the jobs of the CI workflow finish.
+#
+# This runs in the context of main, because the CI workflow has a read-only
+# token on pull requests from forks. Never check out or run code of the pull
+# request here.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [in_progress]
+
+# A new push takes over the comment.
+concurrency:
+  group: >-
+    ${{ github.workflow }} @
+    ${{ github.event.workflow_run.head_repository.full_name }}:${{
+    github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  dashboard:
+    name: Dashboard
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ci
+      - run: ci/test-timings.sh dashboard
