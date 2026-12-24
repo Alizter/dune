@@ -7,8 +7,6 @@ on:
   pull_request:
     types: [edited]
 
-cache-mode: read
-
 permissions:
   contents: read
 
