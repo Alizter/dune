@@ -12,7 +12,7 @@
 # Too few common tests give no reliable estimate of the runner's speed.
 def min_common_tests: 10;
 # Shorter tests are dominated by noise.
-def min_cpu: 0.05;
+def min_time: 0.05;
 # GitHub limits the size of a comment.
 def max_rows: 50;
 
@@ -66,15 +66,22 @@ def changed_tests:
                end)
           });
 
+# The time to compare a test by. CPU time varies less between runs, but it is
+# not available on Windows.
+def comparable: .cpu // .seconds;
+
 # How much slower the runner of this summary is than the one of $base, going
 # by the tests that the pull request leaves alone.
 def runner_factor($base; $changed):
   [ .tests
     | to_entries[]
     | select(.key as $t | $changed | index($t) | not)
-    | $base.tests[.key].cpu as $cpu
-    | select($cpu != null and $cpu >= min_cpu and .value.cpu >= min_cpu)
-    | .value.cpu / $cpu
+    | $base.tests[.key] as $before
+    | select($before != null)
+    | (.value | comparable) as $now
+    | ($before | comparable) as $before
+    | select($before >= min_time and $now >= min_time)
+    | $now / $before
   ]
   | if length >= min_common_tests then median else null end;
 
@@ -86,7 +93,7 @@ $jobs[0] as $jobs
               and (.value.targets | type) == "array")
        | .value.tests |=
            with_entries(select((.value | type) == "object"
-                               and (.value.cpu | type) == "number"
+                               and (.value.cpu | type | IN("number", "null"))
                                and (.value.seconds | type) == "number"))
      )) as $current
 | $baselines[0] as $baselines
@@ -113,7 +120,7 @@ $jobs[0] as $jobs
     | select(. != null)
     | . as $now
     | (if $t.new then null
-       else first($shard.base[] | select(.tests[$t.old].cpu != null)) // null
+       else first($shard.base[] | select(.tests[$t.old].seconds != null)) // null
        end) as $base
     | $t
       + { job: $shard.name
@@ -136,9 +143,13 @@ $jobs[0] as $jobs
     end;
   def change:
     if .before == null then "no baseline"
-    elif .before.cpu < min_cpu or .now.cpu < min_cpu then "too short"
-    elif .factor == null then "\(.now.cpu / .before.cpu | percent) (raw)"
-    else .now.cpu / (.before.cpu * .factor) | percent
+    else
+      (.before | comparable) as $before
+      | (.now | comparable) as $now
+      | if $before < min_time or $now < min_time then "too short"
+        elif .factor == null then "\($now / $before | percent) (raw)"
+        else $now / ($before * .factor) | percent
+        end
     end;
   "## Test timings",
   "",
@@ -162,7 +173,7 @@ $jobs[0] as $jobs
     | select(length > 0)
     | "### Changed tests",
       "",
-      (["Test", "Shard", "Time (main → PR)", "CPU (main → PR)", "CPU change"
+      (["Test", "Shard", "Time (main → PR)", "CPU (main → PR)", "Change"
        , "Slowest command"] | row),
       (["---", "---", "--:", "--:", "--:", "---"] | row),
       rows([ (.test | code), (.job | code)
@@ -170,9 +181,10 @@ $jobs[0] as $jobs
            , "\(.before.cpu | secs) → \(.now.cpu | secs)"
            , change, slowest ]),
       "",
-      "The CPU change is corrected for the speed of the runner, estimated from "
-      + "the unchanged tests that ran on both sides. It is marked *raw* when "
-      + "there were too few of them.",
+      "The change is in CPU time, or in elapsed time on Windows. It is "
+      + "corrected for the speed of the runner, estimated from the unchanged "
+      + "tests that ran on both sides, and marked *raw* when there were too few "
+      + "of them.",
       "" ),
   ( $tests
     | map(select(.test as $t | $ran | index($t) | not))

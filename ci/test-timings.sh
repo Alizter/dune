@@ -136,8 +136,10 @@ dashboard() {
   done_before=0
   while true; do
     # Read the status first: once it is completed, so are the jobs below.
+    # Include earlier attempts: re-running a job gives all jobs new IDs, but
+    # the summaries of the others keep the old ones.
     status=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .status)
-    gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+    gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
       | jq -s 'map(.jobs[])' > "$tmp/jobs.json"
     done_now=$(jq 'map(select(.status == "completed")) | length' "$tmp/jobs.json")
     if [ "$done_now" != "$done_before" ]; then
