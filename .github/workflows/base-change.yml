@@ -1,0 +1,19 @@
+name: CI (new base)
+
+# When the base branch of a PR changes, run its CI on the new merge commit.
+# Editing the title or body skips the job. This is not part of workflow.yml,
+# where such an edit would cancel the run in progress.
+on:
+  pull_request:
+    types: [edited]
+
+cache-mode: read
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: New base
+    if: github.event.changes.base
+    uses: ./.github/workflows/workflow.yml
