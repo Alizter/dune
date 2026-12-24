@@ -311,6 +311,33 @@ jobs:
         if: ${{ !cancelled() }}
 %%BEGIN MAIN%%
 
+  # Keep the test timings of the latest runs, for test-timings.yml to compare
+  # pull requests with.
+  timings-baseline:
+    name: Test timings baseline
+    needs:
+      - nix-test
+      - build
+      - nix-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ci
+      - run: ci/test-timings.sh baseline baseline.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dune-baseline
+          path: baseline.json
+          retention-days: 90
+
   # Populate the caches that the nix-shard jobs restore, keyed by dev shell.
   # Most of a dev shell's closure is available from cache.nixos.org or the
   # flake's extra substituter; each entry holds only the store paths
