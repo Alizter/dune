@@ -53,3 +53,5 @@ Test dependency on a private library in the same package as melange.emit
 
   $ node _build/default/b/dist/b/bar.js
   foo
+
+  $ true

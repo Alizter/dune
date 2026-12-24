@@ -48,3 +48,5 @@ loaded even when its directory is visible.
   > skipped_dune/dune
   > EOF
   $ dune build
+
+  $ true
