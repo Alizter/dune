@@ -599,7 +599,9 @@ module Action_expander = struct
           let path = Env_path.path (Global.rule_env ()) in
           Make_prog.which loc context ~path
         in
-        Ok [ Value.Path make ]
+        (* On Windows, use the bare name, like opam. The path contains
+           backslashes, which shells drop when a makefile runs [$(MAKE)]. *)
+        Ok [ (if Sys.win32 then Value.String "make" else Value.Path make) ]
       | Macro ({ macro = Pkg | Pkg_self; _ } as macro_invocation) ->
         expand_pkg_macro ~loc paths depends macro_invocation
       | _ -> Expander0.isn't_allowed_in_this_position ~source
