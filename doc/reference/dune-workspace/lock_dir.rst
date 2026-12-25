@@ -115,3 +115,11 @@ changed if desired.
 
       Building on a platform that is not listed here will fail. To support
       another platform, add it to this list and run ``dune pkg lock`` again.
+
+      On Windows, also give the distribution, because opam packages differ
+      between Cygwin and MSYS2:
+
+      .. code:: dune
+
+         (solve_for_platforms
+          ((arch x86_64) (os win32) (os-distribution cygwin)))

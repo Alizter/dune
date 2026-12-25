@@ -91,8 +91,8 @@ Now building on linux won't work:
   - os-version = 24.11
   - sys-ocaml-version = 5.4.0+fake
   Hint: Try adding the following to dune-workspace:
-  Hint: (lock_dir (solve_for_platforms ((arch x86_64) (os linux))))
-  Hint: ...and then rerun 'dune pkg lock'
+  (lock_dir (solve_for_platforms ((arch x86_64) (os linux))))
+  ...and then rerun 'dune pkg lock'
   [1]
 
 Update dune-workspace again, this time listing no platforms to demonstrate the

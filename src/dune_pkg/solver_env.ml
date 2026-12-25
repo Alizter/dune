@@ -190,10 +190,13 @@ module Variables = struct
   ;;
 
   let default_platform t =
-    remove_all_except
-      t
-      (Package_variable_name.Set.of_list
-         [ Package_variable_name.arch; Package_variable_name.os ])
+    let variables = [ Package_variable_name.arch; Package_variable_name.os ] in
+    let variables =
+      match Option.map (get t Package_variable_name.os) ~f:Variable_value.to_string with
+      | Some "win32" -> Package_variable_name.os_distribution :: variables
+      | _ -> variables
+    in
+    remove_all_except t (Package_variable_name.Set.of_list variables)
   ;;
 
   let popular_platform_envs =
