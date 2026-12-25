@@ -1,7 +1,7 @@
 On Windows, %{make} should survive a shell, which treats backslashes as escapes.
 Makefiles that run $(MAKE) from a loop depend on this, such as the OCaml
 compiler's.
-CR: Dune gives the full path, with backslashes.
+Dune should give the bare name, like opam.
 
   $ mkdir bin
   $ touch bin/make.exe
@@ -13,7 +13,7 @@ CR: Dune gives the full path, with backslashes.
   >  (run sh -c "case $0 in *\\\\*) echo backslashes;; *) echo $0;; esac" %{make}))
   > EOF
   $ build_pkg foo
-  backslashes
+  make
 
 A missing make should still be reported by Dune.
 
