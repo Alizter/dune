@@ -44,6 +44,6 @@ distribution.
   - compiler.0.0.1
   $ dune build @pkg-install 2>&1 | sed -n '/^Hint:/,$p'
   Hint: Try adding the following to dune-workspace:
-  Hint: (lock_dir (solve_for_platforms ((arch x86_64) (os win32))))
-  Hint: ...and then rerun 'dune pkg lock'
+  (lock_dir (solve_for_platforms ((arch x86_64) (os win32))))
+  ...and then rerun 'dune pkg lock'
   [1]

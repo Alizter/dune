@@ -1791,8 +1791,7 @@ let check_if_solved_for_platform ({ solved_for_platforms; _ } : t) ~platform =
         ; Solver_env.Variables.pp platform
         ]
         ~hints:
-          [ Pp.text "Try adding the following to dune-workspace:"
-          ; (let open Dune_sexp in
+          [ (let open Dune_sexp in
              let suggested_env = Solver_env.Variables.default_platform platform in
              let sexp_for_dune_workspace =
                List
@@ -1803,10 +1802,15 @@ let check_if_solved_for_platform ({ solved_for_platforms; _ } : t) ~platform =
                      ]
                  ]
              in
-             Dune_sexp.pp sexp_for_dune_workspace)
-          ; Pp.concat
-              ~sep:Pp.space
-              [ Pp.text "...and then rerun"; User_message.command "dune pkg lock" ]
+             Pp.concat
+               [ Pp.text "Try adding the following to dune-workspace:"
+               ; Pp.space
+               ; Dune_sexp.pp sexp_for_dune_workspace
+               ; Pp.newline
+               ; Pp.concat
+                   ~sep:Pp.space
+                   [ Pp.text "...and then rerun"; User_message.command "dune pkg lock" ]
+               ])
           ])
 ;;
 
