@@ -1,8 +1,8 @@
 (** Canonical S-expression RPC.
 
     This module implements a RPC mechanism for exchanging canonical
-    S-expressions over unix or internet sockets. It allows a server to accept
-    connections and a client to connect to a server.
+    S-expressions. Servers listen on Unix domain sockets. Clients can also
+    connect to older servers over TCP.
 
     However, it doesn't explain how to encode queries, responses or generally
     any kind of messages as Canonical S-expressions. This part should be built
@@ -45,8 +45,8 @@ module Server : sig
   (** RPC Server *)
   type t
 
-  (** [create sockaddrs ~backlog] binds and starts listening on [sockaddrs]. *)
-  val create : Unix.sockaddr list -> backlog:int -> (t, [ `Already_in_use ]) result
+  (** [create paths ~backlog] listens on the Unix domain sockets at [paths]. *)
+  val create : string list -> backlog:int -> (t, [ `Already_in_use ]) result
 
   (** [stop t] completes only after the listening sockets are closed and no new
       clients can connect. *)
@@ -59,5 +59,5 @@ module Server : sig
   (** [serve t] accepts clients from [t]. It must be called at most once. *)
   val serve : t -> Session.t Fiber.Stream.In.t Fiber.t
 
-  val listening_address : t -> Unix.sockaddr list
+  val listening_address : t -> string list
 end

@@ -818,13 +818,14 @@ let%expect_test "on_terminate raising after on_upgrade failure does not kill ser
 ;;
 
 let%expect_test "Lifecycle.run stops server when run_server raises" =
-  let addr = Unix.ADDR_INET (Unix.inet_addr_loopback, 0) in
+  let dir = Temp.create Dir ~prefix:"rpc" ~suffix:"test" in
+  let path = Stdune.Path.(to_string (relative dir "dune.sock")) in
   let server =
-    match Rpc.Csexp_rpc.Server.create [ addr ] ~backlog:10 with
+    match Rpc.Csexp_rpc.Server.create [ path ] ~backlog:10 with
     | Ok server -> server
     | Error `Already_in_use -> Code_error.raise "unexpected Already_in_use" []
   in
-  let where : Dune_rpc.Where.t = `Ip (`Host "127.0.0.1", `Port 0) in
+  let where = `Unix path in
   let lifecycle = Rpc.Server.Lifecycle.create ~root:"." ~where ~registry:`Skip ~server in
   let handler = Rpc.Server.make (Handler.create ~on_init ()) in
   let config =

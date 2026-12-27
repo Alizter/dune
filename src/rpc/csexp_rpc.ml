@@ -59,19 +59,13 @@ module Socket = struct
   ;;
 end
 
-let unlink_socket_path (addr : Unix.sockaddr) =
-  match addr with
-  | ADDR_UNIX path -> Fpath.unlink_no_err path
-  | _ -> ()
+let close_bound_socket_sync (path, fd) =
+  Exn.try_all [ (fun () -> Fd.close fd); (fun () -> Fpath.unlink_no_err path) ]
 ;;
 
-let close_bound_socket_sync (addr, fd) =
-  Exn.try_all [ (fun () -> Fd.close fd); (fun () -> unlink_socket_path addr) ]
-;;
-
-let close_bound_socket (addr, fd) =
+let close_bound_socket (path, fd) =
   let+ () = Async_io.close fd in
-  unlink_socket_path addr
+  Fpath.unlink_no_err path
 ;;
 
 module Session = struct
@@ -419,13 +413,15 @@ end
 module Server = struct
   module Id = Stdune.Id.Make ()
 
+  type socket = string * Fd.t
+
   type serving =
-    { sockets : (Unix.sockaddr * Fd.t) list
-    ; mutable task : (Unix.sockaddr * Fd.t) Async_io.Task.t option
+    { sockets : socket list
+    ; mutable task : socket Async_io.Task.t option
     }
 
   type state =
-    | Listening of (Unix.sockaddr * Fd.t) list
+    | Listening of socket list
     | Serving of serving
     | Closing of unit Fiber.Ivar.t
     | Closed
@@ -435,35 +431,32 @@ module Server = struct
     ; mutable state : state
     }
 
-  let create sockaddrs ~backlog =
+  let create paths ~backlog =
     let bound = ref [] in
     let cleanup () =
       List.iter !bound ~f:close_bound_socket_sync;
       bound := []
     in
-    let bind_socket sockaddr =
+    let bind_socket path =
       let fd =
-        Unix.socket ~cloexec:true (Unix.domain_of_sockaddr sockaddr) Unix.SOCK_STREAM 0
+        Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0
         |> Fd.unsafe_of_unix_file_descr
       in
       match
         Fd.set_nonblock fd;
-        (match (sockaddr : Unix.sockaddr) with
-         | ADDR_UNIX _ -> ()
-         | ADDR_INET _ ->
-           Unix.setsockopt (Fd.unsafe_to_unix_file_descr fd) Unix.SO_REUSEADDR true);
-        Socket.bind fd sockaddr
+        Socket.bind fd (Unix.ADDR_UNIX path)
       with
       | () ->
-        bound := (sockaddr, fd) :: !bound;
-        sockaddr, fd
+        let socket = path, fd in
+        bound := socket :: !bound;
+        socket
       | exception exn ->
         Fd.close fd;
         raise exn
     in
     try
       Exn.protect ~finally:cleanup ~f:(fun () ->
-        let sockets = List.map sockaddrs ~f:bind_socket in
+        let sockets = List.map paths ~f:bind_socket in
         List.iter sockets ~f:(fun (_, fd) ->
           Unix.listen (Fd.unsafe_to_unix_file_descr fd) backlog);
         bound := [];
@@ -500,9 +493,7 @@ module Server = struct
              | Some task ->
                serving.task <- None;
                let* () = Async_io.Task.cancel task in
-               let+ (_ : (Unix.sockaddr * Fd.t, [ `Cancelled ]) result) =
-                 Async_io.Task.await task
-               in
+               let+ (_ : (socket, [ `Cancelled ]) result) = Async_io.Task.await task in
                ()
            in
            Fiber.parallel_iter sockets ~f:close_bound_socket)
@@ -596,15 +587,9 @@ module Server = struct
     | Serving _ -> Code_error.raise "close_unserved called on a serving server" []
   ;;
 
-  let socket_name ((addr, fd) : Unix.sockaddr * Fd.t) =
-    match addr with
-    | ADDR_UNIX _ -> addr
-    | ADDR_INET _ -> Unix.getsockname (Fd.unsafe_to_unix_file_descr fd)
-  ;;
-
   let listening_address t =
     match t.state with
-    | Listening sockets | Serving { sockets; _ } -> List.map ~f:socket_name sockets
+    | Listening sockets | Serving { sockets; _ } -> List.map sockets ~f:fst
     | Closing _ -> Code_error.raise "server is closing" []
     | Closed -> Code_error.raise "server is already closed" []
   ;;

@@ -846,7 +846,7 @@ let create ~registry ~root ~build ~action_runner ~required watch_mode =
     try
       Path.mkdir_p (Path.build (Path.Build.parent_exn socket_file));
       let server =
-        match Csexp_rpc.Server.create [ Unix.ADDR_UNIX socket_path ] ~backlog:100 with
+        match Csexp_rpc.Server.create [ socket_path ] ~backlog:100 with
         | Ok s -> s
         | Error `Already_in_use ->
           User_error.raise
