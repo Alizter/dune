@@ -28,11 +28,12 @@ let test_dyn ~dir main =
 ;;
 
 let scrub output =
-  Re.replace_string
-    (Re.compile (Re.str Stdune.Path.(to_absolute_filename root)))
-    ~by:"TEST"
-    output
-  |> print_endline
+  (* The file name is quoted by User_message.pp and again by Dyn.to_string. *)
+  let root = Stdune.Path.(to_absolute_filename root) in
+  let quoted = String.escaped root in
+  let paths = [ root; quoted; String.escaped quoted ] in
+  let pattern = Re.compile (Re.alt (List.map paths ~f:Re.str)) in
+  Re.replace_string pattern ~by:"TEST" output |> print_endline
 ;;
 
 let%expect_test "serialize and deserialize error message" =
