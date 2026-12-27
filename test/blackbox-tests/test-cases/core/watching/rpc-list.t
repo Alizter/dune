@@ -52,3 +52,17 @@ flags outside Dune:
   Server appears to be responding normally
 
   $ stop_dune_quiet
+
+RPC clients reject TCP addresses from the environment and the build directory.
+
+  $ DUNE_RPC=tcp:host=127.0.0.1,port=0 with_timeout dune rpc ping
+  Error: Unable to find dune rpc address
+  Invalid RPC address: invalid connection type
+  [1]
+
+  $ mkdir -p _build/.rpc
+  $ printf '%s' 'tcp:host=localhost' > _build/.rpc/dune
+  $ with_timeout dune rpc ping
+  Error: Unable to find dune rpc address
+  Invalid RPC address: invalid connection type
+  [1]

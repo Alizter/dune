@@ -73,6 +73,17 @@ let%expect_test "registry record wire format" =
     round trip: true |}]
 ;;
 
+let%expect_test "registry rejects TCP addresses" =
+  let file : Registry.File.t =
+    { path = "old.csexp"
+    ; contents = "((3:pid3:123)(4:root7:project)(5:where28:tcp:host=localhost,port=8587))"
+    }
+  in
+  match Registry.Dune.of_file file with
+  | Error (Of_sexp _) -> ()
+  | Error (Csexp _) | Ok _ -> assert false
+;;
+
 let%expect_test "poll skips scans after the registry mtime changes" =
   let module IO = struct
     let mtime = ref 0.0
