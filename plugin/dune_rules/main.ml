@@ -364,7 +364,7 @@ let rules req =
 ;;
 
 let () =
-  let where = Dune_rules_plugin.where_from_env () in
+  let (`Unix path) = Dune_rules_plugin.where_from_env () in
   let config =
     { Scheduler.Config.concurrency = 1
     ; print_ctrl_c_warning = false
@@ -374,10 +374,7 @@ let () =
   try
     Scheduler.Run.go config (fun () ->
       let open Fiber.O in
-      let* conn =
-        Rpc.Csexp_rpc.Client.create (Rpc.Where.to_socket where)
-        |> Rpc.Csexp_rpc.Client.connect_exn
-      in
+      let* conn = Rpc.Csexp_rpc.Client.create path |> Rpc.Csexp_rpc.Client.connect_exn in
       Plugin.run conn ~f:rules)
   with
   | Dune_scheduler.Shutdown.E (Signal _) -> exit 130

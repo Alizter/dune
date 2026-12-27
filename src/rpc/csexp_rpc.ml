@@ -10,11 +10,17 @@ module Socket = struct
 
   let max_len = 104 (* 108 on some systems but we keep it conservative *)
 
-  let with_sockaddr (sa : Unix.sockaddr) ~f =
-    match sa with
-    | ADDR_UNIX socket when String.length socket > max_len ->
-      let dir = Filename.dirname socket in
-      let sock = Unix.ADDR_UNIX (Filename.basename socket) in
+  let create () =
+    Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0
+    |> Fd.unsafe_of_unix_file_descr
+  ;;
+
+  let with_sockaddr path ~f =
+    if String.length path <= max_len
+    then f (Unix.ADDR_UNIX path)
+    else (
+      let dir = Filename.dirname path in
+      let sock = Unix.ADDR_UNIX (Filename.basename path) in
       if is_osx ()
       then (
         pthread_chdir dir;
@@ -22,16 +28,15 @@ module Socket = struct
       else (
         let old = Unix.getcwd () in
         Unix.chdir dir;
-        Exn.protect ~f:(fun () -> f sock) ~finally:(fun () -> Unix.chdir old))
-    | _ -> f sa
+        Exn.protect ~f:(fun () -> f sock) ~finally:(fun () -> Unix.chdir old)))
   ;;
 
-  let connect fd sa =
-    with_sockaddr sa ~f:(fun sa -> Unix.connect (Fd.unsafe_to_unix_file_descr fd) sa)
+  let connect fd path =
+    with_sockaddr path ~f:(fun sa -> Unix.connect (Fd.unsafe_to_unix_file_descr fd) sa)
   ;;
 
-  let bind fd sa =
-    with_sockaddr sa ~f:(fun sa -> Unix.bind (Fd.unsafe_to_unix_file_descr fd) sa)
+  let bind fd path =
+    with_sockaddr path ~f:(fun sa -> Unix.bind (Fd.unsafe_to_unix_file_descr fd) sa)
   ;;
 
   let maybe_set_nosigpipe fd =
@@ -438,13 +443,10 @@ module Server = struct
       bound := []
     in
     let bind_socket path =
-      let fd =
-        Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0
-        |> Fd.unsafe_of_unix_file_descr
-      in
+      let fd = Socket.create () in
       match
         Fd.set_nonblock fd;
-        Socket.bind fd (Unix.ADDR_UNIX path)
+        Socket.bind fd path
       with
       | () ->
         let socket = path, fd in
@@ -603,18 +605,15 @@ module Client = struct
 
   type t =
     { mutable state : state
-    ; sockaddr : Unix.sockaddr
+    ; path : string
     }
 
-  let create sockaddr = { sockaddr; state = Idle }
+  let create path = { path; state = Idle }
 
-  let create_fd sockaddr =
-    match
-      Unix.socket ~cloexec:true (Unix.domain_of_sockaddr sockaddr) Unix.SOCK_STREAM 0
-    with
+  let create_fd () =
+    match Socket.create () with
     | exception (Unix.Unix_error _ as exn) -> Error exn
     | fd ->
-      let fd = Fd.unsafe_of_unix_file_descr fd in
       Result.map (Socket.prepare_fd fd) ~f:(fun (`Write_closed write_closed) ->
         fd, write_closed)
   ;;
@@ -628,7 +627,7 @@ module Client = struct
     | Stopped -> Fiber.return (cancelled ())
     | Connecting _ -> Code_error.raise "Csexp_rpc.Client.connect already in progress" []
     | Idle ->
-      (match create_fd t.sockaddr with
+      (match create_fd () with
        | Error exn -> Fiber.return (error exn)
        | Ok (fd, write_closed) ->
          t.state <- Connecting fd;
@@ -640,7 +639,7 @@ module Client = struct
            | Idle | Connecting _ | Stopped -> Fiber.return ()
          in
          Fiber.finalize ~finally:close_if_still_owned (fun () ->
-           Async_io.connect Socket.connect fd t.sockaddr
+           Async_io.connect Socket.connect fd t.path
            >>| function
            | Ok () ->
              (match t.state with

@@ -1,9 +1,6 @@
 open Import
 
-type t =
-  [ `Unix of string
-  | `Ip of [ `Host of string ] * [ `Port of int ]
-  ]
+type t = [ `Unix of string ]
 
 val rpc_address_relative_to_build_dir : string
 val rpc_socket_relative_to_build_dir : string

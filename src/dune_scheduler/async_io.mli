@@ -38,14 +38,14 @@ val ready : Fd.t -> [ `Read | `Write ] -> unit Task.t
 
 val ready_one : ('label * Fd.t) list -> [ `Read | `Write ] -> ('label * Fd.t) Task.t
 
-(** [connect fd sock] will do the equivalent of [Unix.connect fd sock] but
-    without blocking. As in the other functions, you must call
+(** [connect f fd addr] calls [f fd addr] to connect a socket without
+    blocking. As in the other functions, you must call
     [Unix.set_nonblock fd] before calling this function.
 
     It's possible to implement this function using the other functions in this
     module. But since it's a bit non trivial, the implementation is done here. *)
 val connect
-  :  (Fd.t -> Unix.sockaddr -> unit)
+  :  (Fd.t -> 'addr -> unit)
   -> Fd.t
-  -> Unix.sockaddr
+  -> 'addr
   -> (unit, [ `Cancelled | `Exn of exn ]) result Fiber.t

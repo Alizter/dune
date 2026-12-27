@@ -1,8 +1,7 @@
 (** Canonical S-expression RPC.
 
     This module implements a RPC mechanism for exchanging canonical
-    S-expressions. Servers listen on Unix domain sockets. Clients can also
-    connect to older servers over TCP.
+    S-expressions over Unix domain sockets.
 
     However, it doesn't explain how to encode queries, responses or generally
     any kind of messages as Canonical S-expressions. This part should be built
@@ -35,7 +34,9 @@ module Client : sig
   (** RPC Client *)
   type t
 
-  val create : Unix.sockaddr -> t
+  (** [create path] creates a client for the Unix domain socket at [path]. *)
+  val create : string -> t
+
   val stop : t -> unit Fiber.t
   val connect_exn : t -> Session.t Fiber.t
   val connect : t -> (Session.t, Exn_with_backtrace.t) result Fiber.t

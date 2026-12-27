@@ -73,7 +73,9 @@ Each build directory has its own Unix domain socket. On Windows, this
 requires Windows 10 version 1803 or later. The file ``_build/.rpc/dune``
 contains the address of the socket at ``_build/.rpc/dune.sock``. On Unix,
 ``_build/.rpc/dune`` is the socket itself. Clients can use ``Where.get`` to
-discover the server on either platform.
+discover the server on either platform. RPC clients only accept
+``unix:path=...`` addresses. If you set ``DUNE_RPC`` to a TCP address, unset it
+and restart the server with the updated Dune version.
 
 Status Line
 ===========

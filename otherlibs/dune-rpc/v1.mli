@@ -626,12 +626,8 @@ module Client : sig
 end
 
 module Where : sig
-  (** represents the address where a dune rpc instance might be listening *)
-
-  type t =
-    [ `Unix of string
-    | `Ip of [ `Host of string ] * [ `Port of int ]
-    ]
+  (** The Unix domain socket where a Dune RPC instance listens. *)
+  type t = [ `Unix of string ]
 
   type error = Invalid_where of string
 

@@ -78,19 +78,16 @@ let resolve_root_and_build_dir config =
   { workspace_root; build_dir }
 ;;
 
-let resolve_actual_build_dir ~where ~workspace_root ~fallback reported =
+let resolve_actual_build_dir ~where:(`Unix sock) ~workspace_root ~fallback reported =
   match reported with
   | None -> fallback
   | Some path when not (Filename.is_relative path) -> Path.External.of_string path
   | Some path ->
-    (match where with
-     | `Unix sock ->
-       let suffix = "/" ^ Dune_rpc.Private.Where.rpc_socket_relative_to_build_dir in
-       (match String.drop_suffix sock ~suffix with
-        | Some dir when not (String.is_empty dir) ->
-          resolve_path ~base:(Path.External.cwd ()) dir
-        | _ -> Path.External.relative workspace_root path)
-     | `Ip _ -> Path.External.relative workspace_root path)
+    let suffix = "/" ^ Dune_rpc.Private.Where.rpc_socket_relative_to_build_dir in
+    (match String.drop_suffix sock ~suffix with
+     | Some dir when not (String.is_empty dir) ->
+       resolve_path ~base:(Path.External.cwd ()) dir
+     | _ -> Path.External.relative workspace_root path)
 ;;
 
 let wake_once p w = if Lwt.is_sleeping p then Lwt.wakeup_later w ()
@@ -796,7 +793,7 @@ let connect_opt where =
        let+ chan = Dune_rpc_lwt.V1.connect_chan where in
        Some chan)
     (function
-      | Unix.Unix_error _ | Failure _ -> Lwt.return_none
+      | Unix.Unix_error _ -> Lwt.return_none
       | exn -> Lwt.fail exn)
 ;;
 
@@ -884,11 +881,11 @@ let rpc_loop ~state ~plain ~quit ~on_quit ~config ~retry_delay =
       workspace_root, build_dir, where_res
     | Registry_instance inst ->
       let build_dir = Path.External.relative inst.root "_build" in
+      let (`Unix path) = inst.where in
       let where =
-        match inst.where with
-        | `Unix path when not (Filename.is_relative path) ->
-          `Unix (relativize_to_cwd (Path.External.of_string path))
-        | (`Unix _ | `Ip _) as where -> where
+        if Filename.is_relative path
+        then inst.where
+        else `Unix (relativize_to_cwd (Path.External.of_string path))
       in
       Lwt.return (inst.root, build_dir, Ok (Some where))
   in

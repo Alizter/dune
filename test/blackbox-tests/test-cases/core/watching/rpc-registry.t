@@ -60,7 +60,7 @@ reports this server, rather than silently dropping it.
 
   $ dune rpc status 2>&1 \
   > | grep -E '^(Server|Connected|Client|- (diagnostics|status):)' \
-  > | dune_cmd subst '(unix|tcp):.*' '$ENDPOINT'
+  > | dune_cmd subst 'unix:.*' '$ENDPOINT'
   Server is listening on $ENDPOINT
   Connected clients (including this one):
   Client [status] with the following RPC versions:

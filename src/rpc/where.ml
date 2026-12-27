@@ -40,18 +40,6 @@ let get () =
     User_error.raise [ Pp.text "Unable to find dune rpc address"; Exn.pp exn ]
 ;;
 
-let to_socket = function
-  | `Unix p -> Unix.ADDR_UNIX p
-  | `Ip (`Host host, `Port port) ->
-    (match
-       Unix.getaddrinfo host (Int.to_string port) [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
-     with
-     | { Unix.ai_addr; _ } :: _ -> ai_addr
-     | [] ->
-       User_error.raise
-         [ Pp.textf "Unable to resolve dune rpc host %S" host; Pp.textf "port: %d" port ])
-;;
-
 let to_string t = Dune_rpc.Private.Where.to_string t
 
 let rpc_address_file () =

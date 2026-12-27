@@ -343,43 +343,8 @@ module V1 = struct
          Lwt.fail exn)
   ;;
 
-  let connect_ip ~host ~port =
-    let* addrs =
-      Lwt_unix.getaddrinfo host (Int.to_string port) [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
-    in
-    match addrs with
-    | [] ->
-      Lwt.fail_with
-        (Printf.sprintf "Unable to resolve dune rpc host %S (port %d)" host port)
-    | first :: rest ->
-      let rec try_addrs { Unix.ai_family; ai_socktype; ai_protocol; ai_addr; _ } rest =
-        let fallback exn =
-          match rest with
-          | [] -> Lwt.fail exn
-          | next :: rest -> try_addrs next rest
-        in
-        match Lwt_unix.socket ai_family ai_socktype ai_protocol with
-        | exception exn -> fallback exn
-        | fd ->
-          Lwt.catch
-            (fun () ->
-               let+ () = Lwt_unix.connect fd ai_addr in
-               fd)
-            (fun exn ->
-               let* () =
-                 Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit)
-               in
-               fallback exn)
-      in
-      try_addrs first rest
-  ;;
-
-  let connect_chan where =
-    let+ fd =
-      match where with
-      | `Unix socket -> connect_unix socket
-      | `Ip (`Host host, `Port port) -> connect_ip ~host ~port
-    in
+  let connect_chan (`Unix socket) =
+    let+ fd = connect_unix socket in
     let output =
       Lwt_io.of_fd fd ~mode:Output ~close:(fun () ->
         (try Lwt_unix.shutdown fd Unix.SHUTDOWN_SEND with

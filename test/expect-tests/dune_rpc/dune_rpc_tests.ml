@@ -15,18 +15,26 @@ let init ?(id = Id.make (Csexp.Atom "test-client")) ?(version = 1, 1) () =
   }
 ;;
 
-let%expect_test "connection error includes rpc endpoint" =
-  let where : Dune_rpc.Where.t = `Ip (`Host "invalid host", `Port 8587) in
-  let result =
-    Scheduler.run (Scheduler.create ()) (Rpc.Client.Connection.connect where)
+let run_scheduler f =
+  let config =
+    { Dune_scheduler.Scheduler.Config.concurrency = 1
+    ; print_ctrl_c_warning = false
+    ; watch_exclusions = []
+    }
   in
+  Dune_scheduler.Scheduler.Run.go config ~timeout:(Time.Span.of_secs 5.0) f
+;;
+
+let%expect_test "connection error includes rpc endpoint" =
+  let where : Dune_rpc.Where.t = `Unix "missing.sock" in
+  let result = run_scheduler (fun () -> Rpc.Client.Connection.connect where) in
   (match result with
    | Ok _ -> assert false
    | Error message ->
      (match Stdune.User_message.to_string message |> String.split_lines with
       | [] -> ()
       | line :: _ -> print_endline line));
-  [%expect {| failed to connect to RPC server tcp:host=invalid%20host,port=8587 |}]
+  [%expect {| failed to connect to RPC server unix:path=missing.sock |}]
 ;;
 
 let%expect_test "Where.of_env rejects leading delimiter characters without raising" =
@@ -759,14 +767,8 @@ let%expect_test "public client can invoke build request without private menu" =
 ;;
 
 let%expect_test "Rpc.Client reports Connection_dead when writing to a closed session" =
-  let config =
-    { Dune_scheduler.Scheduler.Config.concurrency = 1
-    ; print_ctrl_c_warning = false
-    ; watch_exclusions = []
-    }
-  in
   let result =
-    Dune_scheduler.Scheduler.Run.go config ~timeout:(Time.Span.of_secs 5.0) (fun () ->
+    run_scheduler (fun () ->
       let fd1, fd2 = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
       let client_session =
         Rpc.Csexp_rpc.Session.of_fd (Fd.unsafe_of_unix_file_descr fd1)

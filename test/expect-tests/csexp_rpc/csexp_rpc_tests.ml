@@ -10,13 +10,12 @@ type event =
   | Fill of Fiber.fill
   | Abort
 
-let server path =
-  match Server.create [ path ] ~backlog:10 with
+let server ?(backlog = 10) path =
+  match Server.create [ path ] ~backlog with
   | Ok server -> server
   | Error `Already_in_use -> failwith "address already in use"
 ;;
 
-let client path = Client.create (Unix.ADDR_UNIX path)
 let fd_count () = Sys.readdir "/dev/fd" |> Array.length
 
 module Logger = struct
@@ -203,7 +202,7 @@ let%expect_test "csexp server life cycle" =
   let run () =
     let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let client = Server.listening_address server |> List.hd |> client in
+    let client = Server.listening_address server |> List.hd |> Client.create in
     Fiber.fork_and_join_unit
       (fun () ->
          let log fmt = Logger.log client_log fmt in
@@ -254,7 +253,7 @@ let%expect_test "csexp server stop rejects new connections" =
     Fiber.fork_and_join_unit
       (fun () ->
          let* () = Server.stop server in
-         let client = client listening_address in
+         let client = Client.create listening_address in
          let* res = Client.connect client in
          let* outcome =
            match res with
@@ -277,7 +276,7 @@ let%expect_test "csexp client stop does not close an active session" =
   let run () =
     let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let client = Server.listening_address server |> List.hd |> client in
+    let client = Server.listening_address server |> List.hd |> Client.create in
     let server_read = Fiber.Ivar.create () in
     Fiber.fork_and_join_unit
       (fun () ->
@@ -437,7 +436,7 @@ let%expect_test "long unix socket connect and bind with missing parent directory
     | exn -> Printexc.to_string exn
   in
   let run () =
-    let client = client path in
+    let client = Client.create path in
     let+ res = Fiber.collect_errors (fun () -> Client.connect client) in
     match res with
     | Ok (Ok _) -> print_endline "connect: unexpectedly connected"
@@ -465,7 +464,7 @@ let%expect_test "csexp client stop before connect cancels subsequent connect" =
   let run () =
     let server = server (socket_path ()) in
     let path = Server.listening_address server |> List.hd in
-    let client = client path in
+    let client = Client.create path in
     let* () = Client.stop client in
     let* res = Client.connect client in
     let* () =
@@ -481,50 +480,6 @@ let%expect_test "csexp client stop before connect cancels subsequent connect" =
   in
   run_scheduler run;
   [%expect {| connect: error Failure("connect cancelled") |}]
-;;
-
-let%expect_test "csexp client concurrent connect does not leak fds" =
-  (* A Unix socket can connect synchronously. Use a loopback listener so the
-     first non-blocking connect yields before the second attempt. *)
-  let listener = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  let run () =
-    Unix.bind listener (ADDR_INET (Unix.inet_addr_loopback, 0));
-    Unix.listen listener 10;
-    let client = Client.create (Unix.getsockname listener) in
-    let before = fd_count () in
-    let attempt () =
-      let* res = Fiber.collect_errors (fun () -> Client.connect client) in
-      match res with
-      | Ok (Ok session) ->
-        let+ () = Session.close session in
-        `Ok
-      | Ok (Error _) -> Fiber.return `Error
-      | Error exns ->
-        let is_code_error =
-          List.exists exns ~f:(fun { Exn_with_backtrace.exn; _ } ->
-            match exn with
-            | Code_error.E _ -> true
-            | _ -> false)
-        in
-        Fiber.return (if is_code_error then `Code_error else `Error)
-    in
-    let* first, second = Fiber.fork_and_join attempt attempt in
-    let after = fd_count () in
-    let rejected =
-      match first, second with
-      | `Code_error, _ | _, `Code_error -> true
-      | _ -> false
-    in
-    printfn "rejected concurrent connect: %b" rejected;
-    printfn "leaked fds: %d" (after - before);
-    Fiber.return ()
-  in
-  Exn.protect ~finally:(fun () -> Unix.close listener) ~f:(fun () -> run_scheduler run);
-  [%expect
-    {|
-    rejected concurrent connect: true
-    leaked fds: 0
-    |}]
 ;;
 
 let%expect_test "csexp session reads pipelined sexps from a single buffer" =
@@ -683,13 +638,13 @@ let%expect_test "csexp session handles malformed atom lengths" =
     ~finally:(fun () -> Log.verbose := old_verbose);
   [%expect
     {|
-    Warning: malformed csexp rpc packet id: 14 error: "Csexp.Make(Sexp).Parser.Parse_error(\"invalid character 'x' while parsing atom length, expected '0'..'9' or ':'\")"
+    Warning: malformed csexp rpc packet id: 13 error: "Csexp.Make(Sexp).Parser.Parse_error(\"invalid character 'x' while parsing atom length, expected '0'..'9' or ':'\")"
     "12x" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 15 error: "Csexp.Make(Sexp).Parser.Parse_error(\"atom too big to represent\")"
+    Warning: malformed csexp rpc packet id: 14 error: "Csexp.Make(Sexp).Parser.Parse_error(\"atom too big to represent\")"
     "999999999999999999:" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 16 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
+    Warning: malformed csexp rpc packet id: 15 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
     "12" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 17 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
+    Warning: malformed csexp rpc packet id: 16 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
     "10000000:abc" -> None (closed=true)
     |}]
 ;;
@@ -731,4 +686,40 @@ let%expect_test
     write: Closed
     write_first: Closed
     |}]
+;;
+
+let%expect_test "csexp client concurrent connect does not leak fds" =
+  let run () =
+    let path = socket_path () in
+    (* Linux accepts one queued connection with backlog zero. Fill that
+       slot so the next connect yields with EAGAIN. On other systems a
+       full queue can refuse connections outright. *)
+    let fill_queue = Platform.OS.value = Linux in
+    let server = server ~backlog:(if fill_queue then 0 else 10) path in
+    let* sessions = Server.serve server in
+    let client = Client.create path in
+    let* queued = Client.connect_exn client in
+    let before = fd_count () in
+    let attempt () =
+      let* session = Client.connect_exn client in
+      Session.close session
+    in
+    let* () =
+      Fiber.fork_and_join_unit attempt (fun () ->
+        let* result = Fiber.collect_errors attempt in
+        (* Free the queue slot so the pending connect can complete. *)
+        let* accepted = Fiber.Stream.In.read sessions in
+        let+ () = Session.close (Option.value_exn accepted) in
+        match result with
+        | Error [ { exn = Code_error.E { message; _ }; _ } ]
+          when String.equal message "Csexp_rpc.Client.connect already in progress" -> ()
+        | Ok () when not fill_queue -> ()
+        | _ -> failwith "expected concurrent connect to be rejected")
+    in
+    printfn "leaked fds: %d" (fd_count () - before);
+    let* () = Session.close queued in
+    Server.stop server
+  in
+  run_scheduler ~timeout:(Time.Span.of_secs 5.) run;
+  [%expect {| leaked fds: 0 |}]
 ;;

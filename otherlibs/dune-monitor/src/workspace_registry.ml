@@ -28,35 +28,29 @@ module Instance = struct
     }
 end
 
-let where_is_live = function
-  | `Ip _ -> true
-  | `Unix path ->
-    (try
-       match (Unix.stat path).st_kind with
-       | Unix.S_SOCK -> true
-       | _ -> false
-     with
-     | Unix.Unix_error _ -> false)
+let where_is_live (`Unix path) =
+  try
+    match (Unix.stat path).st_kind with
+    | Unix.S_SOCK -> true
+    | _ -> false
+  with
+  | Unix.Unix_error _ -> false
 ;;
 
-let resolve_root ~root_s ~where =
+let resolve_root ~root_s ~where:(`Unix sock_path) =
   if not (Filename.is_relative root_s)
   then Some (Path.External.of_string root_s)
+  else if Filename.is_relative sock_path
+  then None
   else (
-    match where with
-    | `Ip _ -> None
-    | `Unix sock_path ->
-      if Filename.is_relative sock_path
-      then None
-      else (
-        let rpc_dir = Filename.dirname sock_path in
-        let build_dir = Filename.dirname rpc_dir in
-        let ws_root = Filename.dirname build_dir in
-        if
-          String.equal (Filename.basename rpc_dir) ".rpc"
-          && not (Filename.is_relative ws_root)
-        then Some (Path.External.of_string ws_root)
-        else None))
+    let rpc_dir = Filename.dirname sock_path in
+    let build_dir = Filename.dirname rpc_dir in
+    let ws_root = Filename.dirname build_dir in
+    if
+      String.equal (Filename.basename rpc_dir) ".rpc"
+      && not (Filename.is_relative ws_root)
+    then Some (Path.External.of_string ws_root)
+    else None)
 ;;
 
 let instance_of_dune ~mode (dune : Registry.Dune.t) =
