@@ -426,6 +426,22 @@ let%expect_test "related diagnostics preserve paragraphs and hints" =
     |}]
 ;;
 
+let%expect_test "default RPC address is scoped to the build directory" =
+  List.iter [ false; true ] ~f:(fun win32 ->
+    let where = Rpc.Where.Where.default ~win32 ~build_dir:"custom" () in
+    let address = Dune_rpc.Where.to_string where in
+    printfn
+      "win32=%b: %s"
+      win32
+      (String.map address ~f:(function
+         | '\\' -> '/'
+         | c -> c)));
+  [%expect
+    {|
+    win32=false: unix:path=custom/.rpc/dune
+    win32=true: tcp:host=127.0.0.1,port=8587 |}]
+;;
+
 let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
   let open Dune_scheduler in
   let rpc_debug_state () =
