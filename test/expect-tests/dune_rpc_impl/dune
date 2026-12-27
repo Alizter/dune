@@ -15,3 +15,8 @@
   stdune)
  (preprocess
   (pps ppx_expect)))
+
+(alias
+ (name runtest-windows)
+ (deps
+  (alias runtest-dune_rpc_impl_tests)))
