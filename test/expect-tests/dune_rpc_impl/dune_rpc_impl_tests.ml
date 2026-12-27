@@ -450,11 +450,15 @@ let%expect_test "Server.stop cleans up the RPC socket and current debug ref" =
     | None -> "missing"
     | Some dyn -> Dyn.to_string dyn
   in
-  (* On Windows, stat can report ENOENT even while the socket is listening. *)
-  let socket_exists () =
-    let socket = Path.Build.to_string (Rpc.Where.rpc_socket_file ()) in
-    Sys.readdir (Filename.dirname socket)
-    |> Array.exists ~f:(String.equal (Filename.basename socket))
+  (* Directory cleanup uses this listing to find abandoned sockets. *)
+  let socket_kind () =
+    let socket = Path.build (Rpc.Where.rpc_socket_file ()) in
+    match Path.readdir_unsorted_with_kinds (Path.parent_exn socket) with
+    | Error e -> Unix_error.Detailed.raise e
+    | Ok entries ->
+      (match List.assoc entries (Path.basename socket) with
+       | None -> "absent"
+       | Some kind -> File_kind.to_string kind)
   in
   let server =
     Dune_rpc_impl.Server.create
@@ -465,7 +469,7 @@ let%expect_test "Server.stop cleans up the RPC socket and current debug ref" =
       ~required:true
       No
   in
-  printfn "before stop: socket_file=%b rpc=%s" (socket_exists ()) (rpc_debug_state ());
+  printfn "before stop: socket=%s rpc=%s" (socket_kind ()) (rpc_debug_state ());
   let config =
     { Scheduler.Config.concurrency = 1
     ; print_ctrl_c_warning = false
@@ -474,11 +478,11 @@ let%expect_test "Server.stop cleans up the RPC socket and current debug ref" =
   in
   Clflags.display := Quiet;
   Scheduler.Run.go config (fun () -> Dune_rpc_impl.Server.stop server);
-  printfn "after stop: socket_file=%b rpc=%s" (socket_exists ()) (rpc_debug_state ());
+  printfn "after stop: socket=%s rpc=%s" (socket_kind ()) (rpc_debug_state ());
   [%expect
     {|
-    before stop: socket_file=true rpc={ connections = [] }
-    after stop: socket_file=false rpc=None
+    before stop: socket=S_SOCK rpc={ connections = [] }
+    after stop: socket=absent rpc=None
     |}]
 ;;
 
