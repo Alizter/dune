@@ -56,7 +56,15 @@ let of_string s : (t, exn) result =
      | Error e -> Error (E (Invalid_where e)))
 ;;
 
-let rpc_socket_relative_to_build_dir = ".rpc/dune"
+let rpc_address_relative_to_build_dir = ".rpc/dune"
+
+(* OCaml before 5.6 can report ENOENT for [Unix.stat] on a Windows
+   socket (ocaml/ocaml#15336). Keep the regular address file for discovery. *)
+let socket_path ~win32 =
+  if win32 then ".rpc/dune.sock" else rpc_address_relative_to_build_dir
+;;
+
+let rpc_socket_relative_to_build_dir = socket_path ~win32:Sys.win32
 let env_var = Env.Var.of_string "DUNE_RPC"
 
 let to_dbus : t -> Dbus_address.t = function
@@ -127,8 +135,6 @@ module type S = sig
   val default : ?win32:bool -> build_dir:string -> unit -> t
 end
 
-let win32 = Sys.win32
-
 module Make
     (Fiber : sig
        type 'a t
@@ -147,10 +153,8 @@ module Make
          :  string
          -> ([ `Unix_socket | `Normal_file | `Other ], exn) result Fiber.t
      end) : S with type 'a fiber := 'a Fiber.t = struct
-  let default ?(win32 = win32) ~build_dir () =
-    if win32
-    then `Ip (`Host (Unix.string_of_inet_addr Unix.inet_addr_loopback), `Port default_port)
-    else `Unix (Filename.concat build_dir rpc_socket_relative_to_build_dir)
+  let default ?(win32 = Sys.win32) ~build_dir () =
+    `Unix (Filename.concat build_dir (socket_path ~win32))
   ;;
 
   let ( let** ) x f =
@@ -180,7 +184,7 @@ module Make
            | Error e -> Error e
            | Ok s -> Ok (Some s))
       in
-      let file = Filename.concat build_dir rpc_socket_relative_to_build_dir in
+      let file = Filename.concat build_dir rpc_address_relative_to_build_dir in
       let** analyze = IO.analyze_path file in
       (match analyze with
        | `Other -> Fiber.return (Ok None)

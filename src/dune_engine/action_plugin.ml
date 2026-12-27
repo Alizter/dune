@@ -177,11 +177,7 @@ let exec ~(ectx : context) ~(eenv : env) prog args =
   let prog_name = Path.reach ~from:eenv.working_dir prog in
   Server.with_active ~ectx (fun action_id active_action ->
     let env =
-      let where =
-        match Root.Rpc.Where.default () with
-        | `Unix path -> `Unix (Path.to_absolute_filename (Path.of_string path))
-        | where -> where
-      in
+      let where = Root.Rpc.Where.server_address () in
       Dune_rpc.Where.add_to_env where eenv.env
       |> Env.add
            ~var:Action_plugin.Rpc.action_id_env_variable

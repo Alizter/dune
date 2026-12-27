@@ -10,7 +10,7 @@ module Socket = struct
 
   let max_len = 104 (* 108 on some systems but we keep it conservative *)
 
-  let with_sockaddr ~name (sa : Unix.sockaddr) ~f =
+  let with_sockaddr (sa : Unix.sockaddr) ~f =
     match sa with
     | ADDR_UNIX socket when String.length socket > max_len ->
       let dir = Filename.dirname socket in
@@ -19,23 +19,19 @@ module Socket = struct
       then (
         pthread_chdir dir;
         Exn.protect ~f:(fun () -> f sock) ~finally:reset_pthread_cwd)
-      else if Sys.unix
-      then (
+      else (
         let old = Unix.getcwd () in
         Unix.chdir dir;
         Exn.protect ~f:(fun () -> f sock) ~finally:(fun () -> Unix.chdir old))
-      else Code_error.raise name [ "socket", Dyn.string socket ]
     | _ -> f sa
   ;;
 
   let connect fd sa =
-    with_sockaddr ~name:"Socket.connect" sa ~f:(fun sa ->
-      Unix.connect (Fd.unsafe_to_unix_file_descr fd) sa)
+    with_sockaddr sa ~f:(fun sa -> Unix.connect (Fd.unsafe_to_unix_file_descr fd) sa)
   ;;
 
   let bind fd sa =
-    with_sockaddr ~name:"Socket.bind" sa ~f:(fun sa ->
-      Unix.bind (Fd.unsafe_to_unix_file_descr fd) sa)
+    with_sockaddr sa ~f:(fun sa -> Unix.bind (Fd.unsafe_to_unix_file_descr fd) sa)
   ;;
 
   let maybe_set_nosigpipe fd =

@@ -312,6 +312,8 @@ module V1 = struct
                | () -> false
                | exception Unix.Unix_error (Unix.EINTR, _, _) -> try_connect ()
                | exception Unix.Unix_error (Unix.EINPROGRESS, _, _) -> true
+               | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) when Sys.win32 -> true
+               | exception Unix.Unix_error (Unix.EISCONN, _, _) when Sys.win32 -> false
              in
              try_connect ())
       in
@@ -330,7 +332,7 @@ module V1 = struct
     Lwt.catch
       (fun () ->
          let+ () =
-           if Sys.unix && String.length socket > max_unix_socket_len
+           if String.length socket > max_unix_socket_len
            then connect_unix_long fd socket
            else Lwt_unix.connect fd (Unix.ADDR_UNIX socket)
          in

@@ -69,6 +69,12 @@ are two ways of doing this:
 Then ``dune rpc build .`` will connect to it, trigger a build, and report
 status.
 
+Each build directory has its own Unix domain socket. On Windows, this
+requires Windows 10 version 1803 or later. The file ``_build/.rpc/dune``
+contains the address of the socket at ``_build/.rpc/dune.sock``. On Unix,
+``_build/.rpc/dune`` is the socket itself. Clients can use ``Where.get`` to
+discover the server on either platform.
+
 Status Line
 ===========
 

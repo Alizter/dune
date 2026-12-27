@@ -439,10 +439,10 @@ let%expect_test "default RPC address is scoped to the build directory" =
   [%expect
     {|
     win32=false: unix:path=custom/.rpc/dune
-    win32=true: tcp:host=127.0.0.1,port=8587 |}]
+    win32=true: unix:path=custom/.rpc/dune.sock |}]
 ;;
 
-let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
+let%expect_test "Server.stop cleans up the RPC socket and current debug ref" =
   let open Dune_scheduler in
   let rpc_debug_state () =
     match List.assoc (Debug.dump ()) "rpc" with
@@ -455,14 +455,13 @@ let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
       ~registry:`Skip
       ~root:"."
       ~build:Disabled
-      ~where:(`Ip (`Host "127.0.0.1", `Port 0))
       ~action_runner:None
       ~required:true
       No
   in
   printfn
     "before stop: socket_file=%b rpc=%s"
-    (Fpath.exists socket_file)
+    (Sys.file_exists socket_file)
     (rpc_debug_state ());
   let config =
     { Scheduler.Config.concurrency = 1
@@ -474,7 +473,7 @@ let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
   Scheduler.Run.go config (fun () -> Dune_rpc_impl.Server.stop server);
   printfn
     "after stop: socket_file=%b rpc=%s"
-    (Fpath.exists socket_file)
+    (Sys.file_exists socket_file)
     (rpc_debug_state ());
   [%expect
     {|

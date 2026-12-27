@@ -40,8 +40,6 @@ let get () =
     User_error.raise [ Pp.text "Unable to find dune rpc address"; Exn.pp exn ]
 ;;
 
-let default () = Where.default ~build_dir:(Lazy.force build_dir) ()
-
 let to_socket = function
   | `Unix p -> Unix.ADDR_UNIX p
   | `Ip (`Host host, `Port port) ->
@@ -56,10 +54,18 @@ let to_socket = function
 
 let to_string t = Dune_rpc.Private.Where.to_string t
 
-let rpc_socket_file =
-  let f =
-    lazy
-      (Path.Build.(relative root) Dune_rpc.Private.Where.rpc_socket_relative_to_build_dir)
-  in
-  fun () -> Lazy.force f
+let rpc_address_file () =
+  Path.Build.relative
+    Path.Build.root
+    Dune_rpc.Private.Where.rpc_address_relative_to_build_dir
+;;
+
+let rpc_socket_file () =
+  Path.Build.relative
+    Path.Build.root
+    Dune_rpc.Private.Where.rpc_socket_relative_to_build_dir
+;;
+
+let server_address () =
+  `Unix (Path.to_absolute_filename (Path.build (rpc_socket_file ())))
 ;;

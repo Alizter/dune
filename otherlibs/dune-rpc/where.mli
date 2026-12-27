@@ -5,6 +5,7 @@ type t =
   | `Ip of [ `Host of string ] * [ `Port of int ]
   ]
 
+val rpc_address_relative_to_build_dir : string
 val rpc_socket_relative_to_build_dir : string
 val to_string : t -> string
 val compare : t -> t -> Ordering.t

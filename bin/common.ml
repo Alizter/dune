@@ -1370,7 +1370,6 @@ let init_with_root_and_rpc ~(root : Workspace_root.t) ~rpc_build (builder : Buil
                ~registry
                ~root:(Path.to_absolute_filename Path.root)
                ~build
-               ~where:(Dune_rpc_impl.Where.default ())
                ~action_runner
                ~required
                builder.watch
