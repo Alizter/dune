@@ -10,25 +10,13 @@ type event =
   | Fill of Fiber.fill
   | Abort
 
-let server (where : Unix.sockaddr) =
-  (match where with
-   | ADDR_UNIX p ->
-     Fpath.unlink_no_err p;
-     let p = Path.of_string p in
-     Path.mkdir_p (Path.parent_exn p)
-   | _ -> ());
-  match Server.create [ where ] ~backlog:10 with
-  | Ok t -> t
-  | Error `Already_in_use -> assert false
-;;
-
-let client where = Csexp_rpc.Client.create where
-
-let create_server_exn addr =
-  match Server.create [ addr ] ~backlog:10 with
+let server ?(backlog = 10) path =
+  match Server.create [ path ] ~backlog with
   | Ok server -> server
   | Error `Already_in_use -> failwith "address already in use"
 ;;
+
+let fd_count () = Sys.readdir "/dev/fd" |> Array.length
 
 module Logger = struct
   (* A little helper to make the output from the client and server
@@ -70,20 +58,21 @@ let temp_rpc_dir () =
   Temp.temp_dir ~parent_dir:(Path.of_string ".") ~prefix:"test" ~suffix:"dune_rpc"
 ;;
 
+let socket_path () = Path.relative (temp_rpc_dir ()) "dunerpc.sock" |> Path.to_string
+
+let long_socket_path ~create_parent =
+  let dir = Path.relative (temp_rpc_dir ()) (String.make 104 'a') in
+  if create_parent then Path.mkdir_p dir;
+  Path.relative dir "dunerpc.sock" |> Path.to_absolute_filename
+;;
+
 let%expect_test "long unix socket bind restores thread cwd inheritance" =
   let cwd_inherits_process_cwd =
     if Platform.OS.value <> Darwin
     then true
     else (
       let old_cwd = Sys.getcwd () in
-      let server =
-        let socket =
-          let tmp_dir = temp_rpc_dir () in
-          let socket_dir = Path.relative tmp_dir (String.make 104 'a') in
-          Path.relative socket_dir "dunerpc.sock" |> Path.to_absolute_filename
-        in
-        server (Unix.ADDR_UNIX socket)
-      in
+      let server = server (long_socket_path ~create_parent:true) in
       let new_cwd = temp_rpc_dir () |> Path.to_absolute_filename in
       let chdir_from_another_thread dir =
         let thread = Thread.create Sys.chdir dir in
@@ -100,137 +89,87 @@ let%expect_test "long unix socket bind restores thread cwd inheritance" =
 ;;
 
 let%expect_test "csexp server create on unix sockets" =
-  (let tmp_dir = temp_rpc_dir () in
-   let addr : Unix.sockaddr =
-     Unix.ADDR_UNIX (Path.to_string (Path.relative tmp_dir "dunerpc.sock"))
-   in
-   let server = server addr in
-   stop_server server);
+  stop_server (server (socket_path ()));
   [%expect {| |}]
 ;;
 
 let%expect_test "csexp server listening_address preserves long unix socket path" =
-  let tmp_dir = temp_rpc_dir () in
-  let dir = Path.relative tmp_dir (String.make 60 'a') in
-  let path = Path.relative dir "dunerpc.sock" |> Path.to_absolute_filename in
-  let addr = Unix.ADDR_UNIX path in
-  let server = server addr in
-  let path_kind path = if Filename.is_relative path then "relative" else "absolute" in
-  (match Csexp_rpc.Server.listening_address server |> List.hd with
-   | ADDR_UNIX path' ->
-     printfn "requested path: %s" (path_kind path);
-     printfn "reported path: %s" (path_kind path');
-     printfn "relationship: %s" (if String.equal path path' then "same" else "different")
-   | ADDR_INET _ -> printfn "not a unix socket");
-  stop_server server;
+  let path = long_socket_path ~create_parent:true in
+  let server = server path in
+  let check () = List.equal String.equal (Server.listening_address server) [ path ] in
+  printfn "before serve: %b" (check ());
+  run_scheduler (fun () ->
+    let* _sessions = Server.serve server in
+    printfn "after serve: %b" (check ());
+    Server.stop server);
   [%expect
     {|
-    requested path: absolute
-    reported path: absolute
-    relationship: same |}]
-;;
-
-let%expect_test "csexp server listening_address reports tcp port after serve" =
-  let run () =
-    let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
-    let* _sessions = Server.serve server in
-    (match Csexp_rpc.Server.listening_address server |> List.hd with
-     | ADDR_UNIX _ -> printfn "not a tcp socket"
-     | ADDR_INET (_, port) ->
-       printfn "reported port: %s" (if port = 0 then "zero" else "non-zero"));
-    Server.stop server
-  in
-  run_scheduler run;
-  [%expect {| reported port: non-zero |}]
+    before serve: true
+    after serve: true |}]
 ;;
 
 let%expect_test "csexp server stop before serve releases address" =
-  (let tmp_dir = temp_rpc_dir () in
-   let path = Path.to_string (Path.relative tmp_dir "dunerpc.sock") in
-   let addr = Unix.ADDR_UNIX path in
-   Fpath.unlink_no_err path;
-   let run () =
-     let server = create_server_exn addr in
-     let* () = Server.stop server in
-     let replacement = create_server_exn addr in
-     Server.stop replacement
-   in
-   run_scheduler run);
+  let path = socket_path () in
+  run_scheduler (fun () ->
+    let* () = Server.stop (server path) in
+    Server.stop (server path));
   [%expect {| |}]
 ;;
 
 let%expect_test "csexp server stop before consuming serve stream releases address" =
-  let tmp_dir = temp_rpc_dir () in
-  let path = Path.to_string (Path.relative tmp_dir "dunerpc.sock") in
-  let addr = Unix.ADDR_UNIX path in
-  Fpath.unlink_no_err path;
-  let run () =
-    let server = create_server_exn addr in
-    let* _sessions = Server.serve server in
-    let* () = Server.stop server in
-    let replacement = create_server_exn addr in
-    Server.stop replacement
-  in
-  run_scheduler run;
+  let path = socket_path () in
+  run_scheduler (fun () ->
+    let first = server path in
+    let* _sessions = Server.serve first in
+    let* () = Server.stop first in
+    Server.stop (server path));
   [%expect {| |}]
 ;;
 
 let%expect_test "csexp server create cleans up partial binds" =
-  let tmp_dir = temp_rpc_dir () in
-  let path1 = Path.to_string (Path.relative tmp_dir "dunerpc-1.sock") in
-  let path2 = Path.to_string (Path.relative tmp_dir "dunerpc-2.sock") in
-  let addr1 = Unix.ADDR_UNIX path1 in
-  let addr2 = Unix.ADDR_UNIX path2 in
-  Fpath.unlink_no_err path1;
-  Fpath.unlink_no_err path2;
+  let path1 = socket_path () in
+  let path2 = socket_path () in
   let run () =
-    let busy = create_server_exn addr2 in
+    let busy = server path2 in
+    let before = fd_count () in
     let* () =
-      match Server.create [ addr1; addr2 ] ~backlog:10 with
+      match Server.create [ path1; path2 ] ~backlog:10 with
       | Ok _ -> failwith "expected address conflict"
       | Error `Already_in_use -> Fiber.return ()
     in
-    match create_server_exn addr1 with
-    | recovered ->
-      Fiber.fork_and_join_unit
-        (fun () -> Server.stop busy)
-        (fun () -> Server.stop recovered)
-    | exception Failure msg ->
-      let+ () = Server.stop busy in
-      printfn "Error: exception Failure(%S)" msg
+    printfn "leaked fds: %d" (fd_count () - before);
+    let recovered = server path1 in
+    Fiber.fork_and_join_unit
+      (fun () -> Server.stop busy)
+      (fun () -> Server.stop recovered)
   in
   run_scheduler run;
-  [%expect {| |}]
+  [%expect {| leaked fds: 0 |}]
 ;;
 
 let%expect_test "csexp server stop before serve removes unix socket" =
-  let tmp_dir = temp_rpc_dir () in
-  let path = Path.to_string (Path.relative tmp_dir "dunerpc.sock") in
-  let addr = Unix.ADDR_UNIX path in
-  let server = server addr in
-  run_scheduler (fun () -> Server.stop server);
-  printfn "%b" (Fpath.exists path);
+  let path = socket_path () in
+  stop_server (server path);
+  printfn "%b" (Sys.file_exists path);
   [%expect {| false |}]
 ;;
 
-let write_raw addr data =
-  let fd = Unix.socket ~cloexec:true (Unix.domain_of_sockaddr addr) Unix.SOCK_STREAM 0 in
-  Unix.connect fd addr;
+let write_raw path data =
+  let fd = Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  Unix.connect fd (Unix.ADDR_UNIX path);
   let (_ : int) = Unix.single_write_substring fd data 0 (String.length data) in
   fd
 ;;
 
 let%expect_test "csexp session reports malformed eof" =
-  let tmp_dir = temp_rpc_dir () in
-  let path = Path.to_string (Path.relative tmp_dir "dunerpc.sock") in
-  let addr = Unix.ADDR_UNIX path in
+  let path = socket_path () in
   let run () =
     let accepted = Fiber.Ivar.create () in
-    let server = server addr in
+    let server = server path in
     let* sessions = Server.serve server in
     Fiber.fork_and_join_unit
       (fun () ->
-         let fd = write_raw addr "5:abc" in
+         let fd = write_raw path "5:abc" in
          let+ () = Fiber.Ivar.read accepted in
          Unix.close fd)
       (fun () ->
@@ -250,7 +189,6 @@ let%expect_test "csexp session reports malformed eof" =
       Log.verbose := true;
       run_scheduler run)
     ~finally:(fun () -> Log.verbose := old_verbose);
-  Fpath.unlink_no_err path;
   [%expect
     {|
     Warning: malformed csexp rpc packet id: 0 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
@@ -259,16 +197,12 @@ let%expect_test "csexp session reports malformed eof" =
 ;;
 
 let%expect_test "csexp server life cycle" =
-  let tmp_dir = temp_rpc_dir () in
-  let addr : Unix.sockaddr =
-    ADDR_UNIX (Path.to_string (Path.relative tmp_dir "dunerpc.sock"))
-  in
   let client_log = Logger.create ~name:"client" in
   let server_log = Logger.create ~name:"server" in
   let run () =
-    let server = server addr in
+    let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let client = Csexp_rpc.Server.listening_address server |> List.hd |> client in
+    let client = Server.listening_address server |> List.hd |> Client.create in
     Fiber.fork_and_join_unit
       (fun () ->
          let log fmt = Logger.log client_log fmt in
@@ -311,49 +245,15 @@ let%expect_test "csexp server life cycle" =
     server: sessions finished |}]
 ;;
 
-let%expect_test "csexp server create cleans up after partial tcp bind failure" =
-  let fd_count () = Sys.readdir "/dev/fd" |> Array.length in
-  let busy = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
-  Unix.bind busy (ADDR_INET (Unix.inet_addr_loopback, 0));
-  Unix.listen busy 10;
-  let busy_addr = Unix.getsockname busy in
-  Exn.protect
-    ~f:(fun () ->
-      let run () =
-        let before = fd_count () in
-        let* () =
-          match
-            Server.create
-              [ ADDR_INET (Unix.inet_addr_loopback, 0); busy_addr ]
-              ~backlog:10
-          with
-          | Error `Already_in_use -> Fiber.return ()
-          | Ok server ->
-            let* () = Server.stop server in
-            failwith "expected address conflict"
-        in
-        let after = fd_count () in
-        printfn "leaked fds: %d" (after - before);
-        Fiber.return ()
-      in
-      run_scheduler run)
-    ~finally:(fun () -> Unix.close busy);
-  [%expect {| leaked fds: 0 |}]
-;;
-
 let%expect_test "csexp server stop rejects new connections" =
-  let tmp_dir = temp_rpc_dir () in
-  let addr : Unix.sockaddr =
-    ADDR_UNIX (Path.to_string (Path.relative tmp_dir "dunerpc.sock"))
-  in
   let run () =
-    let server = server addr in
+    let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let listening_address = Csexp_rpc.Server.listening_address server |> List.hd in
+    let listening_address = Server.listening_address server |> List.hd in
     Fiber.fork_and_join_unit
       (fun () ->
          let* () = Server.stop server in
-         let client = client listening_address in
+         let client = Client.create listening_address in
          let* res = Client.connect client in
          let* outcome =
            match res with
@@ -374,9 +274,9 @@ let%expect_test "csexp server stop rejects new connections" =
 
 let%expect_test "csexp client stop does not close an active session" =
   let run () =
-    let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
+    let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let client = Csexp_rpc.Server.listening_address server |> List.hd |> client in
+    let client = Server.listening_address server |> List.hd |> Client.create in
     let server_read = Fiber.Ivar.create () in
     Fiber.fork_and_join_unit
       (fun () ->
@@ -396,23 +296,6 @@ let%expect_test "csexp client stop does not close an active session" =
   in
   run_scheduler run;
   [%expect {| server: received 4:ping |}]
-;;
-
-let%expect_test "csexp server stop after serve releases tcp port" =
-  let addr =
-    let run () =
-      let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
-      let* _sessions = Server.serve server in
-      let addr = Csexp_rpc.Server.listening_address server |> List.hd in
-      let+ () = Server.stop server in
-      addr
-    in
-    run_scheduler run
-  in
-  let server = server addr in
-  stop_server server;
-  print_endline "rebound";
-  [%expect {| rebound |}]
 ;;
 
 let%expect_test "csexp session handles malformed syntax" =
@@ -512,11 +395,11 @@ let%expect_test "csexp session concurrent write racing with close" =
 
 let%expect_test "csexp server stop racing with accept does not yield session" =
   let run () =
-    let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
+    let server = server (socket_path ()) in
     let* sessions = Server.serve server in
-    let addr = Csexp_rpc.Server.listening_address server |> List.hd in
+    let path = Server.listening_address server |> List.hd in
     let accepted_after_stop = ref false in
-    let client_fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    let client_fd = Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
     let* () =
       Fiber.finalize
         ~finally:(fun () ->
@@ -532,7 +415,7 @@ let%expect_test "csexp server stop racing with accept does not yield session" =
                Session.close session
            and+ () =
              let* () = Fiber.return () in
-             Unix.connect client_fd addr;
+             Unix.connect client_fd (Unix.ADDR_UNIX path);
              Unix.sleepf 0.05;
              Server.stop server
            in
@@ -546,39 +429,30 @@ let%expect_test "csexp server stop racing with accept does not yield session" =
 ;;
 
 let%expect_test "long unix socket connect and bind with missing parent directory" =
-  if not Sys.unix
-  then (
-    (* Non-Unix platforms do not take the Unix.chdir branch. *)
-    print_endline "connect: Error Unix_error(ENOENT)";
-    print_endline "bind: raised Unix_error(ENOENT)")
-  else (
-    let tmp_dir = temp_rpc_dir () in
-    let missing_dir = Path.relative tmp_dir (String.make 104 'a') in
-    let socket = Path.relative missing_dir "dunerpc.sock" |> Path.to_absolute_filename in
-    let addr = Unix.ADDR_UNIX socket in
-    let classify_exn = function
-      | Unix.Unix_error (Unix.ENOENT, _, _) -> "Unix_error(ENOENT)"
-      | Sys_error _ -> "Sys_error"
-      | exn -> Printexc.to_string exn
-    in
-    let run () =
-      let client = client addr in
-      let+ res = Fiber.collect_errors (fun () -> Client.connect client) in
-      match res with
-      | Ok (Ok _) -> print_endline "connect: unexpectedly connected"
-      | Ok (Error { Exn_with_backtrace.exn; _ }) ->
-        printfn "connect: Error %s" (classify_exn exn)
-      | Error exns ->
-        List.iter exns ~f:(fun { Exn_with_backtrace.exn; _ } ->
-          printfn "connect: raised %s" (classify_exn exn))
-    in
-    run_scheduler run;
-    match Server.create [ addr ] ~backlog:10 with
-    | Ok server ->
-      stop_server server;
-      print_endline "bind: unexpectedly succeeded"
-    | Error `Already_in_use -> print_endline "bind: Error Already_in_use"
-    | exception exn -> printfn "bind: raised %s" (classify_exn exn));
+  let path = long_socket_path ~create_parent:false in
+  let classify_exn = function
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> "Unix_error(ENOENT)"
+    | Sys_error _ -> "Sys_error"
+    | exn -> Printexc.to_string exn
+  in
+  let run () =
+    let client = Client.create path in
+    let+ res = Fiber.collect_errors (fun () -> Client.connect client) in
+    match res with
+    | Ok (Ok _) -> print_endline "connect: unexpectedly connected"
+    | Ok (Error { Exn_with_backtrace.exn; _ }) ->
+      printfn "connect: Error %s" (classify_exn exn)
+    | Error exns ->
+      List.iter exns ~f:(fun { Exn_with_backtrace.exn; _ } ->
+        printfn "connect: raised %s" (classify_exn exn))
+  in
+  run_scheduler run;
+  (match Server.create [ path ] ~backlog:10 with
+   | Ok server ->
+     stop_server server;
+     print_endline "bind: unexpectedly succeeded"
+   | Error `Already_in_use -> print_endline "bind: Error Already_in_use"
+   | exception exn -> printfn "bind: raised %s" (classify_exn exn));
   [%expect
     {|
     connect: Error Unix_error(ENOENT)
@@ -588,9 +462,9 @@ let%expect_test "long unix socket connect and bind with missing parent directory
 
 let%expect_test "csexp client stop before connect cancels subsequent connect" =
   let run () =
-    let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
-    let addr = Csexp_rpc.Server.listening_address server |> List.hd in
-    let client = client addr in
+    let server = server (socket_path ()) in
+    let path = Server.listening_address server |> List.hd in
+    let client = Client.create path in
     let* () = Client.stop client in
     let* res = Client.connect client in
     let* () =
@@ -606,48 +480,6 @@ let%expect_test "csexp client stop before connect cancels subsequent connect" =
   in
   run_scheduler run;
   [%expect {| connect: error Failure("connect cancelled") |}]
-;;
-
-let%expect_test "csexp client concurrent connect does not leak fds" =
-  let fd_count () = Sys.readdir "/dev/fd" |> Array.length in
-  let run () =
-    let server = server (ADDR_INET (Unix.inet_addr_loopback, 0)) in
-    let addr = Csexp_rpc.Server.listening_address server |> List.hd in
-    let client = client addr in
-    let before = fd_count () in
-    let attempt () =
-      let* res = Fiber.collect_errors (fun () -> Client.connect client) in
-      match res with
-      | Ok (Ok session) ->
-        let+ () = Session.close session in
-        `Ok
-      | Ok (Error _) -> Fiber.return `Error
-      | Error exns ->
-        let is_code_error =
-          List.exists exns ~f:(fun { Exn_with_backtrace.exn; _ } ->
-            match exn with
-            | Code_error.E _ -> true
-            | _ -> false)
-        in
-        Fiber.return (if is_code_error then `Code_error else `Error)
-    in
-    let* first, second = Fiber.fork_and_join attempt attempt in
-    let after = fd_count () in
-    let rejected =
-      match first, second with
-      | `Code_error, _ | _, `Code_error -> true
-      | _ -> false
-    in
-    printfn "rejected concurrent connect: %b" rejected;
-    printfn "leaked fds: %d" (after - before);
-    Server.stop server
-  in
-  run_scheduler run;
-  [%expect
-    {|
-    rejected concurrent connect: true
-    leaked fds: 0
-    |}]
 ;;
 
 let%expect_test "csexp session reads pipelined sexps from a single buffer" =
@@ -806,13 +638,13 @@ let%expect_test "csexp session handles malformed atom lengths" =
     ~finally:(fun () -> Log.verbose := old_verbose);
   [%expect
     {|
-    Warning: malformed csexp rpc packet id: 14 error: "Csexp.Make(Sexp).Parser.Parse_error(\"invalid character 'x' while parsing atom length, expected '0'..'9' or ':'\")"
+    Warning: malformed csexp rpc packet id: 13 error: "Csexp.Make(Sexp).Parser.Parse_error(\"invalid character 'x' while parsing atom length, expected '0'..'9' or ':'\")"
     "12x" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 15 error: "Csexp.Make(Sexp).Parser.Parse_error(\"atom too big to represent\")"
+    Warning: malformed csexp rpc packet id: 14 error: "Csexp.Make(Sexp).Parser.Parse_error(\"atom too big to represent\")"
     "999999999999999999:" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 16 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
+    Warning: malformed csexp rpc packet id: 15 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
     "12" -> None (closed=true)
-    Warning: malformed csexp rpc packet id: 17 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
+    Warning: malformed csexp rpc packet id: 16 error: "Csexp.Make(Sexp).Parser.Parse_error(\"premature end of input\")"
     "10000000:abc" -> None (closed=true)
     |}]
 ;;
@@ -854,4 +686,40 @@ let%expect_test
     write: Closed
     write_first: Closed
     |}]
+;;
+
+let%expect_test "csexp client concurrent connect does not leak fds" =
+  let run () =
+    let path = socket_path () in
+    (* Linux accepts one queued connection with backlog zero. Fill that
+       slot so the next connect yields with EAGAIN. On other systems a
+       full queue can refuse connections outright. *)
+    let fill_queue = Platform.OS.value = Linux in
+    let server = server ~backlog:(if fill_queue then 0 else 10) path in
+    let* sessions = Server.serve server in
+    let client = Client.create path in
+    let* queued = Client.connect_exn client in
+    let before = fd_count () in
+    let attempt () =
+      let* session = Client.connect_exn client in
+      Session.close session
+    in
+    let* () =
+      Fiber.fork_and_join_unit attempt (fun () ->
+        let* result = Fiber.collect_errors attempt in
+        (* Free the queue slot so the pending connect can complete. *)
+        let* accepted = Fiber.Stream.In.read sessions in
+        let+ () = Session.close (Option.value_exn accepted) in
+        match result with
+        | Error [ { exn = Code_error.E { message; _ }; _ } ]
+          when String.equal message "Csexp_rpc.Client.connect already in progress" -> ()
+        | Ok () when not fill_queue -> ()
+        | _ -> failwith "expected concurrent connect to be rejected")
+    in
+    printfn "leaked fds: %d" (fd_count () - before);
+    let* () = Session.close queued in
+    Server.stop server
+  in
+  run_scheduler ~timeout:(Time.Span.of_secs 5.) run;
+  [%expect {| leaked fds: 0 |}]
 ;;

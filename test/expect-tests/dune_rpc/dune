@@ -14,6 +14,11 @@
  (preprocess
   (pps ppx_expect)))
 
+(alias
+ (name runtest-windows)
+ (deps
+  (alias runtest-dune_rpc_tests)))
+
 (enabled_if
  (= %{profile} dev)
  (plugin.dune_rules

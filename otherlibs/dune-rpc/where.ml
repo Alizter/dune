@@ -1,18 +1,6 @@
 open Import
 
-type t =
-  [ `Unix of string
-  | `Ip of [ `Host of string ] * [ `Port of int ]
-  ]
-
-let default_port = 8587
-
-let ( let* ) x f =
-  match x with
-  | Ok s -> f s
-  | Error _ as e -> e
-;;
-
+type t = [ `Unix of string ]
 type error = Invalid_where of string
 
 exception E of error
@@ -29,21 +17,6 @@ let of_dbus { Dbus_address.name; args } =
     (match List.assoc args "path" with
      | None -> Error "missing path field"
      | Some path -> Ok (`Unix path))
-  | "tcp" ->
-    let* port =
-      match List.assoc args "port" with
-      | None -> Ok default_port
-      | Some p ->
-        (match int_of_string p with
-         | exception Failure _ -> Error "invalid port"
-         | s -> Ok s)
-    in
-    let* addr =
-      match List.assoc args "host" with
-      | None -> Error "missing host field"
-      | Some host -> Ok host
-    in
-    Ok (`Ip (`Host addr, `Port port))
   | _ -> Error "invalid connection type"
 ;;
 
@@ -56,36 +29,22 @@ let of_string s : (t, exn) result =
      | Error e -> Error (E (Invalid_where e)))
 ;;
 
-let rpc_socket_relative_to_build_dir = ".rpc/dune"
-let env_var = Env.Var.of_string "DUNE_RPC"
+let rpc_address_relative_to_build_dir = ".rpc/dune"
 
-let to_dbus : t -> Dbus_address.t = function
-  | `Unix p -> { name = "unix"; args = [ "path", p ] }
-  | `Ip (`Host host, `Port port) ->
-    let port = string_of_int port in
-    { name = "tcp"; args = [ "host", host; "port", port ] }
+(* OCaml before 5.6 can report ENOENT for [Unix.stat] on a Windows
+   socket (ocaml/ocaml#15336). Keep the regular address file for discovery. *)
+let socket_path ~win32 =
+  if win32 then ".rpc/dune.sock" else rpc_address_relative_to_build_dir
 ;;
 
+let rpc_socket_relative_to_build_dir = socket_path ~win32:Sys.win32
+let env_var = Env.Var.of_string "DUNE_RPC"
+let to_dbus (`Unix path) : Dbus_address.t = { name = "unix"; args = [ "path", path ] }
+
 let repr =
-  let host =
-    Repr.variant
-      "host"
-      [ Repr.case "Host" Repr.string ~proj:(fun (`Host host) -> Some host) ]
-  in
-  let port =
-    Repr.variant
-      "port"
-      [ Repr.case "Port" Repr.int ~proj:(fun (`Port port) -> Some port) ]
-  in
   Repr.variant
     "where"
-    [ Repr.case "Unix" Repr.string ~proj:(function
-        | `Unix path -> Some path
-        | `Ip _ -> None)
-    ; Repr.case "Ip" (Repr.pair host port) ~proj:(function
-        | `Ip (host, port) -> Some (host, port)
-        | `Unix _ -> None)
-    ]
+    [ Repr.case "Unix" Repr.string ~proj:(fun (`Unix path) -> Some path) ]
 ;;
 
 include Repr.Poly (struct
@@ -127,8 +86,6 @@ module type S = sig
   val default : ?win32:bool -> build_dir:string -> unit -> t
 end
 
-let win32 = Sys.win32
-
 module Make
     (Fiber : sig
        type 'a t
@@ -147,10 +104,8 @@ module Make
          :  string
          -> ([ `Unix_socket | `Normal_file | `Other ], exn) result Fiber.t
      end) : S with type 'a fiber := 'a Fiber.t = struct
-  let default ?(win32 = win32) ~build_dir () =
-    if win32
-    then `Ip (`Host (Unix.string_of_inet_addr Unix.inet_addr_loopback), `Port default_port)
-    else `Unix (Filename.concat build_dir rpc_socket_relative_to_build_dir)
+  let default ?(win32 = Sys.win32) ~build_dir () =
+    `Unix (Filename.concat build_dir (socket_path ~win32))
   ;;
 
   let ( let** ) x f =
@@ -180,7 +135,7 @@ module Make
            | Error e -> Error e
            | Ok s -> Ok (Some s))
       in
-      let file = Filename.concat build_dir rpc_socket_relative_to_build_dir in
+      let file = Filename.concat build_dir rpc_address_relative_to_build_dir in
       let** analyze = IO.analyze_path file in
       (match analyze with
        | `Other -> Fiber.return (Ok None)

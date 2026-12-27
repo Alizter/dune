@@ -47,7 +47,7 @@ module Rule_plugin : sig
   val close : t -> unit Fiber.t
 end
 
-(** [create ~registry ~root ~build ~where ~action_runner ~required watch_mode]
+(** [create ~registry ~root ~build ~action_runner ~required watch_mode]
     is a fresh RPC server.
 
  Socket creation errors are ignored and the server disabled unless
@@ -56,7 +56,6 @@ val create
   :  registry:[ `Watch | `Batch | `Skip ]
   -> root:string
   -> build:build
-  -> where:Dune_rpc.Where.t
   -> action_runner:Dune_engine.Action_runner.t option
   -> required:bool
   -> Watch_mode_config.t

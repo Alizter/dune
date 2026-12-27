@@ -24,24 +24,14 @@ let connect ~root_dir =
   match res with
   | Error e -> Lwt.fail e
   | Ok None -> Lwt.fail_with (sprintf "unable to establish to connection in %s" build_dir)
-  | Ok (Some where) ->
-    let where =
-      match where with
-      | `Unix addr ->
-        (* this hackery is needed because the temp dir we wrote the socket to is
-           symlinked on a mac *)
-        let addr =
-          match Unix.realpath addr with
-          | s -> s
-          | exception Unix.Unix_error _ -> addr
-        in
-        `Unix
-          (match String.drop_prefix addr ~prefix:(Sys.getcwd () ^ "/") with
-           | None -> addr
-           | Some addr -> Filename.concat "." addr)
-      | _ as s -> s
+  | Ok (Some (`Unix addr)) ->
+    (* The temp directory containing the socket may be symlinked on macOS. *)
+    let addr =
+      match Unix.realpath addr with
+      | s -> s
+      | exception Unix.Unix_error _ -> addr
     in
-    connect_chan where
+    connect_chan (`Unix addr)
 ;;
 
 let build_watch ~root_dir =
@@ -196,33 +186,26 @@ let%expect_test "closing input channel closes output channel" =
 ;;
 
 let%expect_test "closing channels after peer reset" =
+  Sys.chdir initial_cwd;
   Lwt_main.run
-    (let server = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-     Lwt.finalize
-       (fun () ->
-          let* () = Lwt_unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
-          Lwt_unix.listen server 1;
-          let port =
-            match Lwt_unix.getsockname server with
-            | Unix.ADDR_INET (_, port) -> port
-            | Unix.ADDR_UNIX _ -> Code_error.raise "expected TCP socket" []
-          in
-          let* chan = connect_chan (`Ip (`Host "127.0.0.1", `Port port)) in
-          let* peer, (_ : Unix.sockaddr) = Lwt_unix.accept server in
-          Lwt_unix.setsockopt_optint peer Unix.SO_LINGER (Some 0);
-          let* () = Lwt_unix.close peer in
-          let input, _ = chan in
-          let* () =
-            Lwt.catch
-              (fun () -> Lwt_io.read_char_opt input |> Lwt.map (fun _ -> ()))
-              (function
-                | Unix.Unix_error (ECONNRESET, _, _) -> Lwt.return_unit
-                | exn -> Lwt.fail exn)
-          in
-          let+ () = Lwt_io.close input in
-          print_endline "closed")
-       (fun () -> Lwt_unix.close server));
-  [%expect {| closed |}]
+    (with_unix_socket_server (fun ~socket_path ~server ->
+       let* input, output = connect_chan (`Unix socket_path) in
+       let* peer, _ = Lwt_unix.accept server in
+       (* Closing a Unix socket with unread data can reset the connection. *)
+       let* () = Lwt_io.write_char output 'x' in
+       let* () = Lwt_io.flush output in
+       let* () = Lwt_unix.close peer in
+       let* eof =
+         Lwt.catch
+           (fun () -> Lwt_io.read_char_opt input)
+           (function
+             | Unix.Unix_error (ECONNRESET, _, _) -> Lwt.return_none
+             | exn -> Lwt.fail exn)
+       in
+       assert (Option.is_none eof);
+       let+ () = Lwt_io.close input in
+       printfn "output closed: %b" (Lwt_io.is_closed output)));
+  [%expect {| output closed: true |}]
 ;;
 
 let%expect_test "connect_chan does not leak file descriptors on failure" =
@@ -292,33 +275,31 @@ let%expect_test "Where.get returns Ok None when rpc socket does not exist" =
   [%expect {| Ok None |}]
 ;;
 
-let%expect_test "connect_chan resolves hostnames" =
+let%expect_test "connect_chan uses the Unix socket from an RPC address file" =
+  Sys.chdir initial_cwd;
   Lwt_main.run
-    (let server = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-     Lwt.finalize
-       (fun () ->
-          let* () = Lwt_unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
-          Lwt_unix.listen server 1;
-          let port =
-            match Lwt_unix.getsockname server with
-            | Unix.ADDR_INET (_, port) -> port
-            | Unix.ADDR_UNIX _ -> Code_error.raise "expected TCP socket" []
-          in
-          let accept =
-            let* peer, _ = Lwt_unix.accept server in
-            Lwt_unix.close peer
-          in
-          Lwt.catch
-            (fun () ->
-               let* ic, _ = connect_chan (`Ip (`Host "localhost", `Port port)) in
-               let* () = accept in
-               let+ () = Lwt_io.close ic in
-               print_endline "connected")
-            (fun exn ->
-               Lwt.cancel accept;
-               printfn "error: %s" (Printexc.to_string exn);
-               Lwt.return_unit))
-       (fun () -> Lwt_unix.close server));
+    (with_unix_socket_server (fun ~socket_path ~server ->
+       let build_dir = Filename.dirname socket_path in
+       let file =
+         Filename.concat
+           build_dir
+           Dune_rpc.Private.Where.rpc_address_relative_to_build_dir
+       in
+       Unix.mkdir (Filename.dirname file) 0o755;
+       let* () =
+         Lwt_io.with_file ~mode:Output file (fun oc ->
+           Lwt_io.write oc (Dune_rpc.Private.Where.to_string (`Unix socket_path)))
+       in
+       let* where = Where.get ~env:(fun _ -> None) ~build_dir in
+       match where with
+       | Error exn -> Lwt.fail exn
+       | Ok None -> Lwt.fail_with "missing RPC address"
+       | Ok (Some where) ->
+         let* input, _ = connect_chan where in
+         let* peer, _ = Lwt_unix.accept server in
+         let* () = Lwt_unix.close peer in
+         let+ () = Lwt_io.close input in
+         print_endline "connected"));
   [%expect {| connected |}]
 ;;
 
@@ -979,47 +960,33 @@ let%expect_test "Client.connect treats malformed csexp as clean disconnect" =
 ;;
 
 let%expect_test "Client.connect treats peer reset as clean disconnect" =
+  Sys.chdir initial_cwd;
   let initialize =
     Request.Initialize.create ~id:(Request.Id.make (Csexp.Atom "peer-reset"))
   in
   Lwt_main.run
-    (let server = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-     Lwt.finalize
-       (fun () ->
-          let* () = Lwt_unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0)) in
-          Lwt_unix.listen server 1;
-          let port =
-            match Lwt_unix.getsockname server with
-            | Unix.ADDR_INET (_, port) -> port
-            | Unix.ADDR_UNIX _ -> Code_error.raise "expected TCP socket" []
-          in
-          let server_loop =
-            let* peer, _ = Lwt_unix.accept server in
-            let buf = Bytes.create 1 in
-            let* (_ : int) = Lwt_unix.read peer buf 0 1 in
-            Lwt_unix.setsockopt_optint peer Unix.SO_LINGER (Some 0);
-            Lwt_unix.close peer
-          in
-          let client_loop =
-            let* chan = connect_chan (`Ip (`Host "127.0.0.1", `Port port)) in
-            Lwt.catch
-              (fun () ->
-                 Lwt_unix.with_timeout 0.2 (fun () ->
-                   Client.connect chan initialize ~f:(fun _ -> Lwt.return "connected")))
-              (function
-                | Lwt_unix.Timeout -> Lwt.return "timeout"
-                | Unix.Unix_error (ECONNRESET, _, _) -> Lwt.return "ECONNRESET"
-                | Response.Error.E err ->
-                  Lwt.return
-                    (match Response.Error.kind err with
-                     | Connection_dead -> "Connection_dead"
-                     | _ -> "other Response.Error")
-                | exn -> Lwt.return (Printexc.to_string exn))
-          in
-          let* res, () = Lwt.both client_loop server_loop in
-          printfn "result: %s" res;
-          Lwt.return_unit)
-       (fun () -> Lwt_unix.close server));
+    (with_unix_socket_server (fun ~socket_path ~server ->
+       let server_loop =
+         let* peer, _ = Lwt_unix.accept server in
+         (* Leave the rest of the initialize request unread. *)
+         let* (_ : int) = Lwt_unix.read peer (Bytes.create 1) 0 1 in
+         Lwt_unix.close peer
+       in
+       let client_loop =
+         let* chan = connect_chan (`Unix socket_path) in
+         Lwt.catch
+           (fun () ->
+              Lwt_unix.with_timeout 0.2 (fun () ->
+                Client.connect chan initialize ~f:(fun _ -> Lwt.return "connected")))
+           (function
+             | Response.Error.E err as exn ->
+               (match Response.Error.kind err with
+                | Connection_dead -> Lwt.return "Connection_dead"
+                | _ -> Lwt.fail exn)
+             | exn -> Lwt.fail exn)
+       in
+       let+ res, () = Lwt.both client_loop server_loop in
+       printfn "result: %s" res));
   [%expect {| result: Connection_dead |}]
 ;;
 

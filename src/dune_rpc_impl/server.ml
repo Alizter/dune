@@ -302,6 +302,10 @@ let cancel_all_build_requests t =
   | Enabled { build_loop; _ } -> Build_loop.cancel_all_rpc_requests build_loop
 ;;
 
+let remove_address_file () =
+  if Sys.win32 then Fpath.unlink_no_err (Path.Build.to_string (Where.rpc_address_file ()))
+;;
+
 let stop (t : t) =
   t.shutting_down <- true;
   let+ () =
@@ -314,7 +318,7 @@ let stop (t : t) =
     | None -> Fiber.return ()
     | Some lifecycle ->
       let+ () = Rpc.Server.Lifecycle.stop lifecycle in
-      Fpath.unlink_no_err (Path.Build.to_string (Where.rpc_socket_file ()))
+      remove_address_file ()
   in
   match !current with
   | Some t' when Stdlib.( == ) t t' -> current := None
@@ -829,22 +833,27 @@ let handler (t : t) : unit Handler.t =
   rpc
 ;;
 
-let create ~registry ~root ~build ~where ~action_runner ~required watch_mode =
+let create ~registry ~root ~build ~action_runner ~required watch_mode =
   Global_lock.lock_exn ();
   let socket_file = Where.rpc_socket_file () in
-  Fpath.unlink_no_err (Path.Build.to_string socket_file);
+  let socket_path = Path.Build.to_string socket_file in
+  let cleanup () =
+    remove_address_file ();
+    Fpath.unlink_no_err socket_path
+  in
+  cleanup ();
   let lifecycle =
     try
       Path.mkdir_p (Path.build (Path.Build.parent_exn socket_file));
       let server =
-        match Csexp_rpc.Server.create [ Where.to_socket where ] ~backlog:100 with
+        match Csexp_rpc.Server.create [ socket_path ] ~backlog:100 with
         | Ok s -> s
         | Error `Already_in_use ->
           User_error.raise
             [ Pp.textf
                 "Dune rpc is already running in this workspace. If this is not the case, \
                  please delete %s"
-                (Path.Build.to_string_maybe_quoted (Where.rpc_socket_file ()))
+                (Path.Build.to_string_maybe_quoted socket_file)
             ]
       in
       let ok = ref false in
@@ -853,18 +862,18 @@ let create ~registry ~root ~build ~where ~action_runner ~required watch_mode =
           if not !ok
           then (
             Csexp_rpc.Server.close_unserved server;
-            Fpath.unlink_no_err (Path.Build.to_string socket_file)))
+            cleanup ()))
         ~f:(fun () ->
-          (match where with
-           | `Ip _ ->
-             Io.write_file_exn
-               ~atomic:true
-               (Path.build socket_file)
-               (Where.to_string where)
-           | `Unix _ -> ());
+          let where = Where.server_address () in
+          if Sys.win32
+          then
+            Io.write_file_exn
+              ~atomic:true
+              (Path.build (Where.rpc_address_file ()))
+              (Where.to_string where);
           let lifecycle = Rpc.Server.Lifecycle.create ~root ~where ~registry ~server in
           ok := true;
-          at_exit (fun () -> Fpath.unlink_no_err (Path.Build.to_string socket_file));
+          at_exit cleanup;
           Some lifecycle)
     with
     | Unix.Unix_error (error, syscall, _) when not required ->

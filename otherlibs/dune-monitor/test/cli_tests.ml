@@ -3,15 +3,16 @@ open Test_helpers
 module Cli = Dune_monitor.Cli
 module Client = Dune_monitor.Client
 
-let write_registry_entry rpc_dir name ~where ~root ~pid =
+let write_raw_registry_entry rpc_dir name ~where ~root ~pid =
   let sexp =
-    list
-      [ list [ atom "where"; Conv.to_sexp Dune_rpc.Private.Where.sexp where ]
-      ; kv "root" root
-      ; kv "pid" (Int.to_string pid)
-      ]
+    list [ list [ atom "where"; where ]; kv "root" root; kv "pid" (Int.to_string pid) ]
   in
   Io.String_path.write_file_exn (Filename.concat rpc_dir name) (Csexp.to_string sexp)
+;;
+
+let write_registry_entry rpc_dir name ~where ~root ~pid =
+  let where = Conv.to_sexp Dune_rpc.Private.Where.sexp where in
+  write_raw_registry_entry rpc_dir name ~where ~root ~pid
 ;;
 
 let with_unix_socket sock_path f =
@@ -113,9 +114,9 @@ let%expect_test "client path helpers resolve workspace root and actual build dir
          (Some "_build")
        |> Path.External.to_string);
     printfn
-      "actual from ip + relative: %s"
+      "actual from custom socket + relative: %s"
       (Client.resolve_actual_build_dir
-         ~where:(`Ip (`Host "127.0.0.1", `Port 1234))
+         ~where:(`Unix "/tmp/custom.sock")
          ~workspace_root:ws
          ~fallback
          (Some "_build_alt")
@@ -130,7 +131,7 @@ let%expect_test "client path helpers resolve workspace root and actual build dir
     dune-workspace wins over outer dune-project: true
     actual from reported abs: /abs/build
     actual from unix socket suffix: /ws/custom_build
-    actual from ip + relative: /ws/_build_alt
+    actual from custom socket + relative: /ws/_build_alt
     actual fallback when none: /ws/_build |}]
 ;;
 
@@ -147,41 +148,38 @@ let%expect_test "workspace registry discovers alive instances" =
     Unix.mkdir rpc_dir 0o755;
     let my_pid = Pid.me () in
     let my_pid_int = Pid.to_int my_pid in
-    let sock_path = Filename.concat runtime_dir "a.sock" in
-    with_unix_socket sock_path (fun () ->
-      write_registry_entry
-        rpc_dir
-        "b.csexp"
-        ~where:(`Ip (`Host "127.0.0.1", `Port 9999))
-        ~root:"/ws/proj-b"
-        ~pid:my_pid_int;
-      write_registry_entry
-        rpc_dir
-        "a.csexp"
-        ~where:(`Unix sock_path)
-        ~root:"/ws/proj-a"
-        ~pid:my_pid_int;
-      Io.String_path.write_file_exn (Filename.concat rpc_dir "corrupt.csexp") "(broken";
-      let discovered = Workspace_registry.discover ~env in
-      printfn "count: %d" (List.length discovered);
-      List.iter discovered ~f:(fun (inst : Workspace_registry.Instance.t) ->
-        let where_s =
-          match inst.where with
-          | `Unix p when String.equal p sock_path -> "<SOCK>"
-          | `Unix p -> p
-          | `Ip (`Host host, `Port port) -> Printf.sprintf "%s:%d" host port
-        in
-        printfn
-          "entry: pid_ok=%b root=%s where=%s"
-          (Pid.equal inst.pid my_pid)
-          (Path.External.to_string inst.root)
-          where_s)));
+    let sock_a = Filename.concat runtime_dir "a.sock" in
+    let sock_b = Filename.concat runtime_dir "b.sock" in
+    with_unix_socket sock_a (fun () ->
+      with_unix_socket sock_b (fun () ->
+        write_registry_entry
+          rpc_dir
+          "b.csexp"
+          ~where:(`Unix sock_b)
+          ~root:"/ws/proj-b"
+          ~pid:my_pid_int;
+        write_registry_entry
+          rpc_dir
+          "a.csexp"
+          ~where:(`Unix sock_a)
+          ~root:"/ws/proj-a"
+          ~pid:my_pid_int;
+        Io.String_path.write_file_exn (Filename.concat rpc_dir "corrupt.csexp") "(broken";
+        let discovered = Workspace_registry.discover ~env in
+        printfn "count: %d" (List.length discovered);
+        List.iter discovered ~f:(fun (inst : Workspace_registry.Instance.t) ->
+          let (`Unix path) = inst.where in
+          printfn
+            "entry: pid_ok=%b root=%s where=%s"
+            (Pid.equal inst.pid my_pid)
+            (Path.External.to_string inst.root)
+            (Filename.basename path)))));
   [%expect
     {|
     empty count: 0
     count: 2
-    entry: pid_ok=true root=/ws/proj-a where=<SOCK>
-    entry: pid_ok=true root=/ws/proj-b where=127.0.0.1:9999 |}]
+    entry: pid_ok=true root=/ws/proj-a where=a.sock
+    entry: pid_ok=true root=/ws/proj-b where=b.sock |}]
 ;;
 
 let%expect_test "workspace registry handles pid <= 0 and non-regular entries" =
@@ -258,11 +256,11 @@ let%expect_test "workspace registry verifies Unix socket kind when PID is alive"
         ~where:(`Unix live_sock)
         ~root:"/ws/live"
         ~pid:alive_pid;
-      write_registry_entry
+      write_raw_registry_entry
         rpc_dir
-        "ip.csexp"
-        ~where:(`Ip (`Host "127.0.0.1", `Port 12345))
-        ~root:"/ws/ip"
+        "legacy.csexp"
+        ~where:(atom "tcp:host=127.0.0.1,port=12345")
+        ~root:"/ws/legacy"
         ~pid:alive_pid;
       let discovered = Workspace_registry.discover ~env in
       printfn
@@ -271,7 +269,7 @@ let%expect_test "workspace registry verifies Unix socket kind when PID is alive"
            discovered
            ~sep:", "
            ~f:(fun (i : Workspace_registry.Instance.t) -> Path.External.to_string i.root))));
-  [%expect {| roots: /ws/ip, /ws/live |}]
+  [%expect {| roots: /ws/live |}]
 ;;
 
 let%expect_test "workspace registry discovers watch and batch builds with liveness checks"
@@ -333,7 +331,6 @@ let%expect_test "workspace registry discovers watch and batch builds with livene
             | `Unix p when String.equal p watch_sock -> "<WATCH_SOCK>"
             | `Unix p when String.equal p batch_sock -> "<BATCH_SOCK>"
             | `Unix p -> p
-            | `Ip (`Host host, `Port port) -> Printf.sprintf "%s:%d" host port
           in
           printfn
             "pid_ok=%b mode=%s root=%s where=%s"
@@ -378,12 +375,6 @@ let%expect_test "workspace registry resolves relative root from .rpc Unix socket
           batch_dir
           "other.csexp"
           ~where:(`Unix other_sock)
-          ~root:"."
-          ~pid:my_pid;
-        write_registry_entry
-          batch_dir
-          "ip.csexp"
-          ~where:(`Ip (`Host "127.0.0.1", `Port 9999))
           ~root:"."
           ~pid:my_pid;
         let discovered = Workspace_registry.discover ~env in

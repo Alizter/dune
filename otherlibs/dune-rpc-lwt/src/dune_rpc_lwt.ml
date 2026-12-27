@@ -299,8 +299,9 @@ module V1 = struct
     then Lwt_unix.connect fd (Unix.ADDR_UNIX socket)
     else (
       ignore (Unix.stat dir : Unix.stats);
-      Lwt_unix.set_blocking fd false;
       let unix_fd = Lwt_unix.unix_file_descr fd in
+      (* Lwt sets the flag lazily, but we call Unix.connect directly. *)
+      Unix.set_nonblock unix_fd;
       let in_progress =
         let old = Sys.getcwd () in
         Sys.chdir dir;
@@ -312,6 +313,8 @@ module V1 = struct
                | () -> false
                | exception Unix.Unix_error (Unix.EINTR, _, _) -> try_connect ()
                | exception Unix.Unix_error (Unix.EINPROGRESS, _, _) -> true
+               | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) when Sys.win32 -> true
+               | exception Unix.Unix_error (Unix.EISCONN, _, _) when Sys.win32 -> false
              in
              try_connect ())
       in
@@ -330,7 +333,7 @@ module V1 = struct
     Lwt.catch
       (fun () ->
          let+ () =
-           if Sys.unix && String.length socket > max_unix_socket_len
+           if String.length socket > max_unix_socket_len
            then connect_unix_long fd socket
            else Lwt_unix.connect fd (Unix.ADDR_UNIX socket)
          in
@@ -340,43 +343,8 @@ module V1 = struct
          Lwt.fail exn)
   ;;
 
-  let connect_ip ~host ~port =
-    let* addrs =
-      Lwt_unix.getaddrinfo host (Int.to_string port) [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
-    in
-    match addrs with
-    | [] ->
-      Lwt.fail_with
-        (Printf.sprintf "Unable to resolve dune rpc host %S (port %d)" host port)
-    | first :: rest ->
-      let rec try_addrs { Unix.ai_family; ai_socktype; ai_protocol; ai_addr; _ } rest =
-        let fallback exn =
-          match rest with
-          | [] -> Lwt.fail exn
-          | next :: rest -> try_addrs next rest
-        in
-        match Lwt_unix.socket ai_family ai_socktype ai_protocol with
-        | exception exn -> fallback exn
-        | fd ->
-          Lwt.catch
-            (fun () ->
-               let+ () = Lwt_unix.connect fd ai_addr in
-               fd)
-            (fun exn ->
-               let* () =
-                 Lwt.catch (fun () -> Lwt_unix.close fd) (fun _ -> Lwt.return_unit)
-               in
-               fallback exn)
-      in
-      try_addrs first rest
-  ;;
-
-  let connect_chan where =
-    let+ fd =
-      match where with
-      | `Unix socket -> connect_unix socket
-      | `Ip (`Host host, `Port port) -> connect_ip ~host ~port
-    in
+  let connect_chan (`Unix socket) =
+    let+ fd = connect_unix socket in
     let output =
       Lwt_io.of_fd fd ~mode:Output ~close:(fun () ->
         (try Lwt_unix.shutdown fd Unix.SHUTDOWN_SEND with

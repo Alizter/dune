@@ -28,11 +28,12 @@ let test_dyn ~dir main =
 ;;
 
 let scrub output =
-  Re.replace_string
-    (Re.compile (Re.str Stdune.Path.(to_absolute_filename root)))
-    ~by:"TEST"
-    output
-  |> print_endline
+  (* The file name is quoted by User_message.pp and again by Dyn.to_string. *)
+  let root = Stdune.Path.(to_absolute_filename root) in
+  let quoted = String.escaped root in
+  let paths = [ root; quoted; String.escaped quoted ] in
+  let pattern = Re.compile (Re.alt (List.map paths ~f:Re.str)) in
+  Re.replace_string pattern ~by:"TEST" output |> print_endline
 ;;
 
 let%expect_test "serialize and deserialize error message" =
@@ -426,28 +427,49 @@ let%expect_test "related diagnostics preserve paragraphs and hints" =
     |}]
 ;;
 
-let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
+let%expect_test "default RPC address is scoped to the build directory" =
+  List.iter [ false; true ] ~f:(fun win32 ->
+    let where = Rpc.Where.Where.default ~win32 ~build_dir:"custom" () in
+    let address = Dune_rpc.Where.to_string where in
+    printfn
+      "win32=%b: %s"
+      win32
+      (String.map address ~f:(function
+         | '\\' -> '/'
+         | c -> c)));
+  [%expect
+    {|
+    win32=false: unix:path=custom/.rpc/dune
+    win32=true: unix:path=custom/.rpc/dune.sock |}]
+;;
+
+let%expect_test "Server.stop cleans up the RPC socket and current debug ref" =
   let open Dune_scheduler in
   let rpc_debug_state () =
     match List.assoc (Debug.dump ()) "rpc" with
     | None -> "missing"
     | Some dyn -> Dyn.to_string dyn
   in
-  let socket_file = Path.Build.to_string (Rpc.Where.rpc_socket_file ()) in
+  (* Directory cleanup uses this listing to find abandoned sockets. *)
+  let socket_kind () =
+    let socket = Path.build (Rpc.Where.rpc_socket_file ()) in
+    match Path.readdir_unsorted_with_kinds (Path.parent_exn socket) with
+    | Error e -> Unix_error.Detailed.raise e
+    | Ok entries ->
+      (match List.assoc entries (Path.basename socket) with
+       | None -> "absent"
+       | Some kind -> File_kind.to_string kind)
+  in
   let server =
     Dune_rpc_impl.Server.create
       ~registry:`Skip
       ~root:"."
       ~build:Disabled
-      ~where:(`Ip (`Host "127.0.0.1", `Port 0))
       ~action_runner:None
       ~required:true
       No
   in
-  printfn
-    "before stop: socket_file=%b rpc=%s"
-    (Fpath.exists socket_file)
-    (rpc_debug_state ());
+  printfn "before stop: socket=%s rpc=%s" (socket_kind ()) (rpc_debug_state ());
   let config =
     { Scheduler.Config.concurrency = 1
     ; print_ctrl_c_warning = false
@@ -456,14 +478,11 @@ let%expect_test "Server.stop cleans up TCP socket file and current debug ref" =
   in
   Clflags.display := Quiet;
   Scheduler.Run.go config (fun () -> Dune_rpc_impl.Server.stop server);
-  printfn
-    "after stop: socket_file=%b rpc=%s"
-    (Fpath.exists socket_file)
-    (rpc_debug_state ());
+  printfn "after stop: socket=%s rpc=%s" (socket_kind ()) (rpc_debug_state ());
   [%expect
     {|
-    before stop: socket_file=true rpc={ connections = [] }
-    after stop: socket_file=false rpc=None
+    before stop: socket=S_SOCK rpc={ connections = [] }
+    after stop: socket=absent rpc=None
     |}]
 ;;
 

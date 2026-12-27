@@ -6,6 +6,36 @@
 
 #include <errno.h>
 
+#ifdef _WIN32
+#include <caml/osdeps.h>
+#include <caml/threads.h>
+#include <windows.h>
+
+#ifndef IO_REPARSE_TAG_AF_UNIX
+#define IO_REPARSE_TAG_AF_UNIX 0x80000023
+#endif
+#endif
+
+CAMLprim value stdune_is_win32_socket(value v_path)
+{
+#ifdef _WIN32
+  CAMLparam1(v_path);
+  WIN32_FIND_DATAW data;
+  char_os *path = caml_stat_strdup_to_os(String_val(v_path));
+  caml_release_runtime_system();
+  HANDLE h = FindFirstFileW(path, &data);
+  if (h != INVALID_HANDLE_VALUE) FindClose(h);
+  caml_acquire_runtime_system();
+  caml_stat_free(path);
+  CAMLreturn(Val_bool(h != INVALID_HANDLE_VALUE &&
+                      (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                      data.dwReserved0 == IO_REPARSE_TAG_AF_UNIX));
+#else
+  (void)v_path;
+  return Val_false;
+#endif
+}
+
 #ifndef _WIN32
 
 #include <caml/signals.h>

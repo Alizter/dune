@@ -1,9 +1,10 @@
-Compare the default RPC endpoints published by concurrent Windows workspaces
-and check workspace routing when the endpoints are independent.
+Concurrent Windows watch servers use separate, workspace-local Unix sockets.
 
   $ setup_xdg_runtime_dir
   $ export XDG_RUNTIME_DIR="$(cygpath -m "$XDG_RUNTIME_DIR")"
   $ unset DUNE_RPC
+  $ mkdir "two projects"
+  $ cd "two projects"
   $ mkdir a b
   $ for project in a b; do
   >   echo '(lang dune 3.24)' > "$project/dune-project"
@@ -14,75 +15,86 @@ and check workspace routing when the endpoints are independent.
   > EOF
   > done
 
-Do not use RPC shutdown: the unfixed servers share an endpoint with each other
-and possibly the test runner. Terminate only the captured fixture processes.
+Start both servers. Only terminate the fixture processes.
 
-  $ A_PID= B_PID= A_READY= B_READY= endpoint_a= endpoint_b=
+  $ A_PID= B_PID=
   $ cleanup () {
-  >   local cleanup_status=0
-  >   for fixture_pid in $A_PID $B_PID; do
-  >     /bin/kill -f "$fixture_pid" >/dev/null 2>&1 || :
-  >     if wait_for_pid_to_exit_with_timeout "$fixture_pid" 200; then
-  >       wait "$fixture_pid" 2>/dev/null || :
-  >       case "$fixture_pid" in
-  >         "$A_PID") A_PID= ;; "$B_PID") B_PID= ;;
-  >       esac
-  >     else
-  >       cleanup_status=$?
-  >     fi
+  >   for pid in $A_PID $B_PID; do
+  >     /bin/kill -f "$pid" >/dev/null 2>&1 || :
+  >     wait_for_pid_to_exit_with_timeout "$pid" 200 || return $?
+  >     wait "$pid" 2>/dev/null || :
   >   done
-  >   return "$cleanup_status"
   > }
   $ trap cleanup EXIT
-
-Check complete publication for each root in turn. The independent Windows
-registry PID bug can cause the two servers to reuse a registry filename.
-
-  $ wait_for_registry () {
-  >   "$timeout" 10 sh -c '
-  >     until (
-  >       for entry in "$XDG_RUNTIME_DIR"/dune/rpc/*; do
-  >         grep -Fq -- "$1)" "$entry" 2>/dev/null &&
-  >         dune internal sexp-pp --format=csexp "$entry" \
-  >           >/dev/null 2>&1 && exit 0
-  >       done
-  >       exit 1
-  >     ); do sleep 0.01; done' sh "$1"
-  > }
   $ cd a
-  $ native_root=$(cygpath -w "$PWD")
-  $ dune build --root="$native_root" --passive-watch-mode \
-  >   > .#dune-output 2>&1 &
+  $ dune build --passive-watch-mode > .#dune-output 2>&1 &
   $ A_PID=$!
-  $ wait_for_registry "$native_root" &&
-  >   endpoint_a=$(cat _build/.rpc/dune) &&
-  >   grep -Eq '^tcp:host=127\.0\.0\.1,port=[1-9][0-9]*$' _build/.rpc/dune &&
-  >   grep -Fq -- "$endpoint_a)" "$XDG_RUNTIME_DIR"/dune/rpc/* && A_READY=1
+  $ wait_for_rpc_server
   $ cd ../b
-  $ native_root=$(cygpath -w "$PWD")
-  $ dune build --root="$native_root" --passive-watch-mode \
-  >   > .#dune-output 2>&1 &
+  $ dune build --passive-watch-mode > .#dune-output 2>&1 &
   $ B_PID=$!
-  $ wait_for_registry "$native_root" &&
-  >   endpoint_b=$(cat _build/.rpc/dune) &&
-  >   grep -Eq '^tcp:host=127\.0\.0\.1,port=[1-9][0-9]*$' _build/.rpc/dune &&
-  >   grep -Fq -- "$endpoint_b)" "$XDG_RUNTIME_DIR"/dune/rpc/* && B_READY=1
+  $ wait_for_rpc_server
   $ cd ..
-  $ kill -0 "$A_PID" "$B_PID"
+
+The address files and registry must agree. Never send a shutdown request to
+the shared TCP endpoint if the old behaviour returns.
+
+  $ endpoint_a=$(cat a/_build/.rpc/dune)
+  $ endpoint_b=$(cat b/_build/.rpc/dune)
+  $ for endpoint in "$endpoint_a" "$endpoint_b"; do
+  >   case "$endpoint" in
+  >     unix:path=*/.rpc/dune.sock) ;;
+  >     *) echo 'expected a Unix socket'; exit 1 ;;
+  >   esac
+  >   grep -Fq -- "$endpoint)" "$XDG_RUNTIME_DIR"/dune/rpc/* || exit 1
+  > done
   $ test "$endpoint_a" != "$endpoint_b"
+
+The registry client connects to both servers using the published addresses.
+
+  $ (cd b && with_timeout dune rpc status --all) > statuses 2>&1
+  $ grep -Ec '^- clients: [0-9]+' statuses
+  2
+
+An explicit address overrides local discovery, even from the other workspace.
+Without the override, each client builds in its own workspace.
+
+  $ (cd b && DUNE_RPC="$endpoint_a" build_quiet x)
+  $ cat a/_build/default/x
+  a
+  $ test ! -e b/_build/default/x
+  $ (cd a && build_quiet x && cat _build/default/x)
+  a
+  $ (cd b && build_quiet x && cat _build/default/x)
+  b
+
+Shutting down one server removes its address and socket. The other still
+responds to requests.
+
+  $ (cd a && shutdown_dune_quiet)
+  $ wait_for_pid_to_exit_with_timeout "$A_PID" 200 && A_PID=
+  $ test ! -e a/_build/.rpc/dune
+  $ test ! -e a/_build/.rpc/dune.sock
+  $ (cd b && DUNE_RPC="$endpoint_a" with_timeout dune rpc ping) > failed 2>&1
   [1]
+  $ grep -q '^Error: failed to connect to RPC' failed
+  $ (cd b && with_timeout dune rpc status --all) > statuses 2>&1
+  $ grep -c '^- clients:' statuses
+  1
+  $ cd b
+  $ with_timeout_quiet dune rpc ping
 
-Shared endpoints cannot safely address either fixture: on main, make no RPC
-calls. Once independent, verify the actual outputs in both workspaces.
+Killing the remaining server leaves a stale address. A new server in the
+same build directory must reclaim it.
 
-  $ if [ "$A_READY$B_READY" = 11 ] &&
-  >    [ "$endpoint_a" != "$endpoint_b" ] &&
-  >    [ "$endpoint_a" != tcp:host=127.0.0.1,port=8587 ] &&
-  >    [ "$endpoint_b" != tcp:host=127.0.0.1,port=8587 ]; then
-  >   (cd a && build_quiet x && cat _build/default/x)
-  >   (cd b && build_quiet x && cat _build/default/x)
-  > else
-  >   echo 'workspaces share an RPC endpoint'
-  > fi
-  workspaces share an RPC endpoint
-  $ cleanup
+  $ cleanup && B_PID=
+  $ test -f _build/.rpc/dune
+  $ with_timeout dune rpc ping > failed 2>&1
+  [1]
+  $ grep -q '^Error: failed to connect to RPC' failed
+  $ dune build --passive-watch-mode > .#dune-output 2>&1 &
+  $ B_PID=$!
+  $ wait_for_rpc_server
+  $ DUNE_RPC="$endpoint_b" with_timeout_quiet dune rpc ping
+  $ shutdown_dune_quiet
+  $ wait_for_pid_to_exit_with_timeout "$B_PID" 200 && B_PID=

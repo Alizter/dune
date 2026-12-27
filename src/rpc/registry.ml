@@ -26,11 +26,10 @@ let normalize_root root =
   else root
 ;;
 
-let normalize_where = function
-  | `Ip _ as where -> where
-  | `Unix path ->
-    `Unix
-      (if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path)
+let normalize_where (`Unix path as where) =
+  if Filename.is_relative path
+  then `Unix (Filename.concat (Sys.getcwd ()) path)
+  else where
 ;;
 
 external windows_process_id : unit -> int = "dune_rpc_registry_windows_process_id"

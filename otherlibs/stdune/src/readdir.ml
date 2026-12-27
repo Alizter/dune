@@ -43,6 +43,8 @@ external readdir_with_kind_if_available_unix
   -> Readdir_result.t
   = "caml__dune_filesystem_stubs__readdir"
 
+external is_win32_socket : string -> bool = "stdune_is_win32_socket"
+
 let rec readdir_with_kind_if_available_win32 : Unix.dir_handle -> Readdir_result.t =
   fun dir ->
   (* Windows also gives us the information about file kind and it's discarded by
@@ -88,7 +90,13 @@ let read_directory_with_kinds_exn dir_path =
         File_kind.Option.elim
           kind
           ~none:(fun () ->
-            match Unix.lstat (Filename.append dir_path base) with
+            let path = Filename.append dir_path base in
+            match Unix.lstat path with
+            | exception Unix.Unix_error (ENOENT, _, _)
+              when Stdlib.Sys.win32 && is_win32_socket path ->
+              (* Before OCaml 5.6, lstat can miss a Windows socket. Skipping
+                 it would leave the directory nonempty during cleanup. *)
+              k Unix.S_SOCK
             | exception Unix.Unix_error _ ->
               (* File disappeared between readdir & lstat system calls. Handle
                    as if readdir never told us about it *)

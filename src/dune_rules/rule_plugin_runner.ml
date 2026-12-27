@@ -300,11 +300,7 @@ module Process = struct
       Rpc.Id.make (Sexp.Atom (Printf.sprintf "dune-rules-plugin-%d" instance))
     in
     let env =
-      let where =
-        match Rpc_transport.Where.default () with
-        | `Unix path -> `Unix (Path.to_absolute_filename (Path.of_string path))
-        | where -> where
-      in
+      let where = Rpc_transport.Where.server_address () in
       Rpc.Where.add_to_env where env
       |> Env.add
            ~var:(Env.Var.of_string Protocol.instance_id_env_var)

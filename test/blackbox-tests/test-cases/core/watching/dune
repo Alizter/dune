@@ -24,6 +24,16 @@
   (<> %{ocaml-config:system} win)))
 
 (cram
+ (applies_to
+  rpc-build-module-cycle.t
+  rpc-build-shutdown-exit.t
+  rpc-list.t
+  rpc-shutdown-exit.t
+  rpc-start-stop.t
+  watching-eager-with-rpc.t)
+ (alias runtest-windows))
+
+(cram
  (applies_to batch-mode.t watch-mode.t)
  (setup_scripts cached-failed-actions-helpers.sh))
 

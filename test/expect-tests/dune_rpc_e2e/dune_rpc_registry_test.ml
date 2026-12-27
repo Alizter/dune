@@ -53,24 +53,32 @@ let%expect_test "registry record wire format" =
            | _ -> None)
          ())
   in
-  List.iter
-    [ `Unix "rpc"; `Ip (`Host "localhost", `Port 8587) ]
-    ~f:(fun where ->
-      let dune = Registry.Dune.create ~where ~root:"project" ~pid:(Pid.of_int_exn 123) in
-      let (`Caller_should_write file) = Registry.Config.register config dune in
-      print_endline file.contents;
-      let round_trip =
-        match Registry.Dune.of_file file with
-        | Error _ -> false
-        | Ok decoded -> Ordering.is_eq (Registry.Dune.compare dune decoded)
-      in
-      printfn "round trip: %b" round_trip);
+  let dune =
+    Registry.Dune.create ~where:(`Unix "rpc") ~root:"project" ~pid:(Pid.of_int_exn 123)
+  in
+  let (`Caller_should_write file) = Registry.Config.register config dune in
+  print_endline file.contents;
+  let round_trip =
+    match Registry.Dune.of_file file with
+    | Error _ -> false
+    | Ok decoded -> Ordering.is_eq (Registry.Dune.compare dune decoded)
+  in
+  printfn "round trip: %b" round_trip;
   [%expect
     {|
     ((3:pid3:123)(4:root7:project)(5:where13:unix:path=rpc))
-    round trip: true
-    ((3:pid3:123)(4:root7:project)(5:where28:tcp:host=localhost,port=8587))
     round trip: true |}]
+;;
+
+let%expect_test "registry rejects TCP addresses" =
+  let file : Registry.File.t =
+    { path = "old.csexp"
+    ; contents = "((3:pid3:123)(4:root7:project)(5:where28:tcp:host=localhost,port=8587))"
+    }
+  in
+  match Registry.Dune.of_file file with
+  | Error (Of_sexp _) -> ()
+  | Error (Csexp _) | Ok _ -> assert false
 ;;
 
 let%expect_test "poll skips scans after the registry mtime changes" =
@@ -190,12 +198,8 @@ let%expect_test "turn on dune watch and wait until the connection is listed" =
         | Some s -> "$CWD" ^ s
       in
       let root = Registry.Dune.root dune |> scrub in
-      let where =
-        match Registry.Dune.where dune with
-        | `Ip (host, port) -> `Ip (host, port)
-        | `Unix path -> `Unix (scrub path)
-      in
-      printfn "[PASS] found %s at %s" root (Where.to_string where)
+      let (`Unix path) = Registry.Dune.where dune in
+      printfn "[PASS] found %s at %s" root (Where.to_string (`Unix (scrub path)))
   in
   run case;
   [%expect
