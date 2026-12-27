@@ -299,8 +299,9 @@ module V1 = struct
     then Lwt_unix.connect fd (Unix.ADDR_UNIX socket)
     else (
       ignore (Unix.stat dir : Unix.stats);
-      Lwt_unix.set_blocking fd false;
       let unix_fd = Lwt_unix.unix_file_descr fd in
+      (* Lwt sets the flag lazily, but we call Unix.connect directly. *)
+      Unix.set_nonblock unix_fd;
       let in_progress =
         let old = Sys.getcwd () in
         Sys.chdir dir;
