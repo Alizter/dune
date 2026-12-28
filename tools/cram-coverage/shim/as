@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Capture AMD64 OCaml source locations in one isolated native build."""
+
+import ast
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+base = Path(__file__).resolve().parent
+paths = [p for p in os.get_exec_path() if Path(p).resolve() != base]
+real = shutil.which("as", path=os.pathsep.join(paths))
+if not real:
+    raise SystemExit("Cannot locate GNU as")
+args = sys.argv[1:]
+if not args or not args[-1].endswith(".s"):
+    os.execv(real, [real] + args)
+source = Path(args[-1]).read_text(encoding="utf-8", errors="surrogateescape")
+if ".code_begin:" not in source or ".loc" not in source:
+    os.execv(real, [real] + args)
+
+files = {}
+out, records = [], []
+pending = None
+for s in source.splitlines(keepends=True):
+    t = s.strip()
+    if t.startswith(".file"):
+        m = re.fullmatch(r'\.file\s+(\d+)\s+(".*")', t)
+        if m:
+            files[m[1]] = ast.literal_eval(m[2])
+    elif t.startswith((".loc\t", ".loc ")):
+        _, idx, line, *other = t.split()
+        path = files[idx]
+        col = other[0] if other and other[0].isdigit() else "0"
+        pending = (
+            (path, line, col)
+            if path.startswith(("src/", "bin/", "otherlibs/"))
+            else None
+        )
+    elif pending:
+        if t.startswith(
+            (".cfi_endproc", ".data", ".section", ".text", ".size")
+        ):
+            pending = None
+        elif t and t[0].isalpha() and not t.endswith(":"):
+            path, line, col = pending
+            if not re.fullmatch(
+                r"[a-zA-Z0-9_.+/@-]+", path
+            ) or ".." in path.split("/"):
+                raise ValueError(path)
+            label = ".Ldunehit" + str(len(records))
+            out.append("\tmovb $1, " + label + "(%rip)\n")
+            records.append((label, path, line, col))
+            pending = None
+    out.append(s)
+if not records:
+    os.execv(real, [real] + args)
+out.append('\n\t.section dc_hits,"aw",@nobits\n')
+for label, *_ in records:
+    out.append(label + ": .zero 1\n")
+# Explicit per-probe addresses avoid depending on section concatenation order.
+out.append('\t.section dc_sites,"",@progbits\n')
+for label, path, line, col in records:
+    out.append(f'\t.quad {label}\n\t.asciz "{path} {line} {col}"\n')
+with tempfile.NamedTemporaryFile(suffix=".s") as f:
+    f.write("".join(out).encode("utf-8", errors="surrogateescape"))
+    f.flush()
+    sys.exit(subprocess.call([real] + args[:-1] + [f.name]))
