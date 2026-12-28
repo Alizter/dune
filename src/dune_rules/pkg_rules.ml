@@ -756,7 +756,7 @@ module Action_expander = struct
         }
 
       let name = "substitute"
-      let version = 6
+      let version = 7
       let runs_process = false
       let can_run_in_action_runner = false
       let bimap t f g = { t with src = f t.src; dst = g t.dst }
@@ -789,7 +789,15 @@ module Action_expander = struct
             , expander.version )
           |> Digest.to_string_raw
         in
-        List [ Atom e; input src; output dst ]
+        (* Substitution renders self paths relatively, but paths from other
+           packages are absolute. The template is read at execution time.
+           [depends] always includes the package itself. *)
+        let prefix =
+          if Package.Name.Map.cardinal depends > 1
+          then [ Sexp.Atom (Path.to_absolute_filename Path.build_dir) ]
+          else []
+        in
+        List (Atom e :: input src :: output dst :: prefix)
       ;;
 
       let action { expander; depends = _; artifacts = _; src; dst } ~ectx:_ ~eenv:_ =

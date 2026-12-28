@@ -280,6 +280,31 @@ type input =
   ; job_slots : int
   }
 
+(* Compilers may use getcwd, which resolves symlinks and parent
+   components. Resolve the build directory once, outside the action loop. *)
+let physical_build_dir =
+  lazy
+    (let dir = Path.External.of_string (Path.to_absolute_filename Path.build_dir) in
+     let physical = Path.External.normalize dir in
+     Option.some_if (not (Path.External.equal dir physical)) physical)
+;;
+
+let prefix_map root ~target : Build_path_prefix_map.map =
+  let source = Path.to_absolute_filename root in
+  let logical = Some { Build_path_prefix_map.source; target } in
+  match Lazy.force physical_build_dir, root with
+  | Some dir, Path.In_build_dir p ->
+    let physical =
+      Path.External.append_local dir (Path.Build.local p) |> Path.External.to_string
+    in
+    let resolved = Some { Build_path_prefix_map.source = physical; target } in
+    (* The last rule wins, so put the longer prefix last. *)
+    if String.length physical > String.length source
+    then [ logical; resolved ]
+    else [ resolved; logical ]
+  | _ -> [ logical ]
+;;
+
 let exec
       { targets
       ; root
@@ -311,8 +336,7 @@ let exec
         Dune_util.Build_path_prefix_map.extend_build_path_prefix_map
           env
           `New_rules_have_precedence
-          (* TODO generify *)
-          [ Some { source = Path.to_absolute_filename root; target } ]
+          (prefix_map root ~target)
     in
     let env =
       let var = Env.Var.of_string "DUNE_PROJECT_ROOT" in

@@ -74,4 +74,4 @@ A substitution can write an absolute dependency path into an installed file.
   $ rm -rf _build
   $ dune build --build-dir "$PWD/_alt" @pkg-install
   $ cat _alt/_private/default/.pkg/consumer/target/share/consumer/prefix
-  $TESTCASE_ROOT/_build/_private/default/.pkg/data/target/lib/data
+  $TESTCASE_ROOT/_alt/_private/default/.pkg/data/target/lib/data

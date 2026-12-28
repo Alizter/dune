@@ -62,5 +62,5 @@ rewrite that path when the build directory contains a parent component.
   >  (action (with-stdout-to mapped (bash "dune_cmd rewrite-path \"$(pwd -P)\""))))
   > EOT
   $ dune build --build-dir "$PWD/sub/../_dots" mapped
-  $ grep -Fx /workspace_root _dots/default/mapped
-  [1]
+  $ cat _dots/default/mapped
+  /workspace_root

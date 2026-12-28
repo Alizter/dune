@@ -347,8 +347,18 @@ let select_sandbox_mode (config : Sandbox_config.t) ~loc ~sandboxing_preference 
 ;;
 
 let digest_target_paths d (targets : Targets.Validated.t) =
-  Digest.Manual.repr d Path.Build.repr targets.root;
-  let digest_target_path name = Digest.Manual.string d (Filename.to_string name) in
+  let root = Path.Local.to_string (Path.Build.local targets.root) in
+  let digest_target_path =
+    if Path.Build.equal targets.root Path.Build.root
+    then fun name -> Digest.Manual.string d (Filename.to_string name)
+    else
+      fun name ->
+        Digest.Manual.string_with_separator
+          d
+          root
+          ~separator:"/"
+          (Filename.to_string name)
+  in
   Digest.Manual.int d (Filename.Set.cardinal targets.files);
   Filename.Set.iter targets.files ~f:digest_target_path;
   Digest.Manual.int d (Filename.Set.cardinal targets.dirs);
