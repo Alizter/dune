@@ -377,7 +377,7 @@ let cm_action
         ~forbid_action_runner:true
         compiler
         [ flags
-        ; Native_probes.flags cm_kind
+        ; Native_probes.flags ~ctx cm_kind
         ; pp_flags
         ; cmt_args
         ; cms_args

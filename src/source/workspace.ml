@@ -1028,9 +1028,9 @@ module Context = struct
           match name with
           | Some s -> s
           | None ->
-            (match Context_name.of_string_opt switch with
-             | Some s -> s
-             | None ->
+            (match Context_name.of_string_user_error (loc_switch, switch) with
+             | Ok s -> s
+             | Error _ ->
                User_error.raise
                  ~loc:loc_switch
                  ?hints:(name_hint_opt switch)

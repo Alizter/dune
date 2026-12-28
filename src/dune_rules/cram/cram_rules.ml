@@ -156,6 +156,14 @@ let test_rule
       |> Action_builder.with_file_targets ~file_targets:[ output ]
       |> Super_context.add_rule sctx ~dir ~loc:Loc.none
     in
+    (* The test runs in the rule producing [output]. The anonymous action
+       below only checks its result. *)
+    let* () =
+      Memo.when_
+        (Context_name.is_coverage (Context.name (Super_context.context sctx)))
+        (fun () ->
+           Rules.Produce.Alias.add_deps alias (Action_builder.path (Path.build output)))
+    in
     Alias_rules.add sctx ~aliases:[ alias ] ~loc:Loc.none
     @@
     let open Action_builder.O in

@@ -13,6 +13,7 @@ let root () = Path.build (Lazy.force action_trace_root)
 type t =
   { dir : Path.Build.t
   ; digest : string
+  ; coverage : bool
   }
 
 let add_to_env t env =
@@ -22,14 +23,16 @@ let add_to_env t env =
     ~value:(Path.to_absolute_filename (Path.build t.dir))
 ;;
 
+let coverage_root =
+  lazy
+    (Temp.temp_in_dir Dir ~dir:(root ()) ~prefix:"coverage" ~suffix:""
+     |> Path.as_in_build_dir_exn)
+;;
+
 let create ~coverage digest =
-  let root =
-    match if coverage then Native_coverage.directory () else None with
-    | None -> Lazy.force action_trace_root
-    | Some dir -> Path.as_in_build_dir_exn dir
-  in
+  let root = Lazy.force (if coverage then coverage_root else action_trace_root) in
   let digest = Dune_digest.to_string digest in
-  { dir = Path.Build.relative root digest; digest }
+  { dir = Path.Build.relative root digest; digest; coverage }
 ;;
 
 let collect_file file ~digest =
@@ -137,7 +140,7 @@ let collect_existing ~root ~root_path ~digest ~coverage =
     Fiber.reraise_all errors
 ;;
 
-let collect { dir; digest } ~coverage =
+let collect { dir; digest; coverage = _ } ~coverage =
   let* () = Fiber.return () in
   let root_path = Path.build dir in
   match Path.Untracked.lstat root_path with
@@ -146,7 +149,10 @@ let collect { dir; digest } ~coverage =
 ;;
 
 let run t f =
-  let coverage = Native_coverage.create () in
+  let coverage = if t.coverage then Some (Native_coverage.create ()) else None in
   let+ result = Fiber.finalize f ~finally:(fun () -> collect t ~coverage) in
-  result, Native_coverage.finish coverage
+  ( result
+  , match coverage with
+    | None -> []
+    | Some data -> Native_coverage.finish data )
 ;;

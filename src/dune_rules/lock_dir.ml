@@ -187,6 +187,7 @@ let lock_dir_of_source p =
 ;;
 
 let get_source_path_for_context ctx_name =
+  let ctx_name = Context_name.without_coverage ctx_name in
   let* workspace = Workspace.workspace () in
   match
     List.find_map workspace.contexts ~f:(fun ctx ->

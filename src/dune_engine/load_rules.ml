@@ -79,7 +79,9 @@ module Build_directory = struct
         ]
     | Regular (With_context (context_name, sub_dir)) ->
       let* contexts = Memo.Lazy.force (Build_config.get ()).contexts in
-      (match Context_name.Map.find contexts context_name with
+      (match
+         Context_name.Map.find contexts (Context_name.without_coverage context_name)
+       with
        | Some context_type -> Memo.return { dir; context_name; context_type; sub_dir }
        | None ->
          let+ loc = Current_rule_loc.get () in

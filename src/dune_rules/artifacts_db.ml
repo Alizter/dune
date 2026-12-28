@@ -85,22 +85,16 @@ let get_installed_binaries ~(context : Context.t) stanzas =
   >>| Filename.Map.union_all ~f:merge
 ;;
 
-let all =
-  Memo.lazy_ ~name:"Artifacts_db.all"
-  @@ fun () ->
-  let+ contexts = Context.DB.all () in
-  Context_name.Map.of_list_map_exn contexts ~f:(fun context ->
-    let artifacts =
+let get =
+  let get =
+    Per_context.create_by_name ~name:"Artifacts_db.get" (fun name ->
+      let+ context = Context.DB.get name in
       let local_bins =
         Memo.lazy_ ~name:"get_installed_binaries" (fun () ->
-          Context.name context |> Dune_load.dune_files >>= get_installed_binaries ~context)
+          Dune_load.dune_files name >>= get_installed_binaries ~context)
       in
-      Artifacts.create context ~local_bins |> Memo.return
-    in
-    Context.name context, artifacts)
-;;
-
-let get (context : Context.t) =
-  let* all = Memo.Lazy.force all in
-  Context_name.Map.find_exn all (Context.name context)
+      Artifacts.create context ~local_bins)
+    |> Staged.unstage
+  in
+  fun context -> get (Context.name context)
 ;;

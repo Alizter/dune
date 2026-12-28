@@ -187,7 +187,7 @@ let link_exe
   let mode = Link_mode.mode linkage_mode in
   let exe = exe_path_from_name cctx ~name ~linkage in
   let coverage =
-    Dune_engine.Native_coverage.enabled ()
+    Context_name.is_coverage (Context.name ctx)
     && Linkage.is_native linkage
     && Filename.Extension.equal linkage.ext Filename.Extension.exe
   in

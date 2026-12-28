@@ -13,3 +13,6 @@ val create_by_name
 val profile : Context_name.t -> Profile.t Memo.t
 val valid : Context_name.t -> bool Memo.t
 val list : unit -> Context_name.t list Memo.t
+
+(** Includes internal coverage contexts for rule generation. *)
+val all_names : unit -> Context_name.t list Memo.t

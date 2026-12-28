@@ -11,11 +11,6 @@ let block_size = header + block_bytes
 
 type action = bytes Int.Map.t ref String.Map.t ref
 
-type t =
-  { directory : Path.t
-  ; files : action
-  }
-
 let create () = ref String.Map.empty
 
 let finish action =
@@ -27,11 +22,6 @@ let finish action =
     in
     path, String.concat ~sep:"" data)
 ;;
-
-let active = ref None
-let enabled () = Option.is_some !active
-let directory () = Option.map !active ~f:(fun t -> t.directory)
-let reset () = Option.iter !active ~f:(fun t -> t.files := String.Map.empty)
 
 let workspace_path name =
   Filename.is_relative name
@@ -101,8 +91,8 @@ let read action path =
 ;;
 
 let collect action path =
-  match !active with
-  | Some _
+  match action with
+  | Some action
     when String.starts_with
            ~prefix:"dune-coverage-"
            (Path.basename path |> Filename.to_string) ->
@@ -111,87 +101,104 @@ let collect action path =
   | _ -> false
 ;;
 
-let merge coverage =
-  match coverage, !active with
-  | [], _ | _, None -> ()
-  | _, Some t ->
-    List.iter coverage ~f:(fun (path, data) ->
-      Option.iter (action_source t.files path) ~f:(fun blocks ->
-        let invalid () =
-          User_error.raise [ Pp.textf "Invalid cached coverage for %s" path ]
-        in
-        if String.length data mod block_size <> 0 then invalid ();
-        for i = 0 to (String.length data / block_size) - 1 do
-          let pos = i * block_size in
-          let encoded = String.get_int64_le data pos in
-          let offset = Int64.to_int encoded in
-          if
-            offset < 0
-            || offset > max_int / 4
-            || offset mod block_bytes <> 0
-            || not (Int64.equal encoded (Int64.of_int offset))
-          then invalid ();
-          let block = get_block blocks offset in
-          for j = header to block_size - 1 do
-            add_byte block j (Char.code data.[pos + j])
-          done
-        done))
+let merge files coverage =
+  List.iter coverage ~f:(fun (path, data) ->
+    Option.iter (action_source files path) ~f:(fun blocks ->
+      let invalid () =
+        User_error.raise [ Pp.textf "Invalid cached coverage for %s" path ]
+      in
+      if String.length data mod block_size <> 0 then invalid ();
+      for i = 0 to (String.length data / block_size) - 1 do
+        let pos = i * block_size in
+        let encoded = String.get_int64_le data pos in
+        let offset = Int64.to_int encoded in
+        if
+          offset < 0
+          || offset > max_int / 4
+          || offset mod block_bytes <> 0
+          || not (Int64.equal encoded (Int64.of_int offset))
+        then invalid ();
+        let block = get_block blocks offset in
+        for j = header to block_size - 1 do
+          add_byte block j (Char.code data.[pos + j])
+        done
+      done))
 ;;
 
-(* The action can come from another workspace. Only the report depends
-   on which sources are present here and how long they are. *)
-let write_file oc path blocks =
-  match Io.String_path.lines_of_file path with
-  | Error _ -> false
-  | Ok text ->
-    let length = List.length text in
-    let started = ref false in
+(* Cached actions can originate in another checkout. Track local sources
+   separately, including the absence of files described by generated code. *)
+let mapped_lines (path, blocks) =
+  let open Memo.O in
+  let source =
+    Path.Outside_build_dir.In_source_dir (Path.Source.relative Path.Source.root path)
+  in
+  let* exists = Fs_memo.file_exists source in
+  if not exists
+  then Memo.return None
+  else
+    let+ text = Fs_memo.file_contents source in
+    let length = List.length (String.split_lines text) in
+    let lines = ref [] in
     Int.Map.iteri !blocks ~f:(fun offset block ->
       let first = 4 * offset in
       for i = 0 to min (4 * block_bytes) (length - first) - 1 do
         let bits = Char.code (Bytes.get block (header + (i / 4))) lsr (2 * (i mod 4)) in
-        if bits land 1 <> 0
-        then (
-          if not !started
-          then (
-            Printf.fprintf oc "SF:%s\n" path;
-            started := true);
-          Printf.fprintf oc "DA:%d,%d\n" (first + i + 1) ((bits lsr 1) land 1))
+        if bits land 1 <> 0 then lines := (first + i + 1, bits land 2 <> 0) :: !lines
       done);
-    if !started then output_string oc "end_of_record\n";
-    !started
+    match !lines with
+    | [] -> None
+    | lines -> Some (path, List.rev lines)
 ;;
 
-let write t report =
-  Io.with_file_out ~atomic:true report ~f:(fun oc ->
-    let emitted = ref false in
-    String.Map.iteri !(t.files) ~f:(fun path blocks ->
-      if write_file oc path blocks then emitted := true);
-    if not !emitted
-    then
-      User_error.raise
-        [ Pp.text
-            "No native OCaml coverage collected. Run a target that executes workspace \
-             code."
-        ])
+let lcov files =
+  let buf = Buffer.create 1024 in
+  List.iter files ~f:(fun (path, lines) ->
+    Printf.bprintf buf "SF:%s\n" path;
+    List.iter lines ~f:(fun (line, hit) ->
+      Printf.bprintf buf "DA:%d,%d\n" line (if hit then 1 else 0));
+    Buffer.add_string buf "end_of_record\n");
+  Buffer.contents buf
 ;;
 
-let run ~trace_root f =
-  let report = Path.build (Path.Build.relative Path.Build.root "lcov.info") in
-  (match Fpath.unlink (Path.to_string report) with
-   | Success | Does_not_exist -> ()
-   | Is_a_directory | Error _ ->
-     User_error.raise
-       [ Pp.textf "Cannot remove previous report %s" (Path.to_string report) ]);
-  let directory = Temp.temp_in_dir Dir ~dir:trace_root ~prefix:"coverage" ~suffix:"" in
-  let t = { directory; files = create () } in
-  active := Some t;
-  Exn.protect
-    ~finally:(fun () ->
-      active := None;
-      Temp.destroy Dir directory)
-    ~f:(fun () ->
-      let result = f () in
-      write t report;
-      result)
+module Report = Action_ext.Make (struct
+    type ('path, 'target) t = 'target * (string * (int * bool) list) list
+
+    let name = "native-coverage-report"
+    let version = 1
+    let is_useful_to_memoize = true
+    let runs_process = false
+    let can_run_in_action_runner = false
+    let bimap (dir, lines) _ target = target dir, lines
+
+    let encode (dir, lines) _ target : Sexp.t =
+      match lines with
+      | [] -> target dir
+      | _ ->
+        let repr = Repr.(list (pair string (list (pair int bool)))) in
+        List [ target dir; Atom (Digest.to_string (Digest.repr repr lines)) ]
+    ;;
+
+    let action (dir, lines) ~ectx:_ ~eenv:_ =
+      let write name data =
+        Io.write_file_exn (Path.build (Path.Build.relative dir name)) data
+      in
+      Path.mkdir_p (Path.build dir);
+      write "lcov.info" (lcov lines);
+      write "index.html" (Native_coverage_html.render lines);
+      Fiber.return ()
+    ;;
+  end)
+
+let preview ~output = Action.Full.make (Report.action (output, []))
+
+let report actions ~output =
+  let open Memo.O in
+  let files = create () in
+  List.iter actions ~f:(merge files);
+  let+ lines = Memo.List.filter_map (String.Map.to_list !files) ~f:mapped_lines in
+  if List.is_empty lines
+  then
+    User_error.raise
+      [ Pp.text "No native OCaml coverage collected from the selected tests." ];
+  Action.Full.make (Report.action (output, lines))
 ;;

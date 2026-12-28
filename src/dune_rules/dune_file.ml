@@ -349,7 +349,7 @@ end = struct
         let send_target = %S
         let ocamlc_config = [ %s ]
         |}
-        (Context_name.to_string context)
+        (Context_name.to_string (Context_name.without_coverage context))
         (Ocaml_config.version_string ocaml_config)
         (Path.reach ~from:exec_dir (Path.build target))
         ocamlc_config

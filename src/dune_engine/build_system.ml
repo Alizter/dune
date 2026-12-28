@@ -174,6 +174,7 @@ let with_locks ~cancellation ~f locks =
 type rule_execution_result =
   { facts : Dep.Fact.t Dep.Map.t
   ; targets : Digest.t Targets.Produced.t
+  ; coverage : Dune_cache.Action_result.coverage
   }
 
 let remove_target_file path =
@@ -1003,26 +1004,25 @@ and execute_rule_action
           ~targets_digest:(Targets.Produced.digest result.produced_targets);
         Fiber.return result
     in
-    (* Use the same output on a fresh execution and either kind of cache hit.
-       Only validated actions reached by this request contribute. *)
-    Native_coverage.merge coverage;
     let+ () =
       match mode, !Clflags.promote with
       | (Rule.Mode.Standard | Fallback | Ignore_source_files), _ | Promote _, Some Never
         -> Fiber.return ()
+      | Promote _, _ when Execution_parameters.collect_coverage execution_parameters ->
+        (* An instrumented variant must never replace a promoted workspace artifact. *)
+        Fiber.return ()
       | Promote promote, (Some Automatically | None) ->
         Target_promotion.promote
           ~targets:produced_targets
           ~promote
           ~promote_source:config.promote_source
     in
-    produced_targets)
-  (* jeremidimino: We need to include the dependencies discovered while
-     running the action here. Otherwise, package dependencies are broken in
-     the presence of dynamic actions. *)
-  >>| fun produced_targets -> { facts; targets = produced_targets }
+    (* jeremidimino: We need to include the dependencies discovered while
+       running the action here. Otherwise, package dependencies are broken in
+       the presence of dynamic actions. *)
+    { facts; targets = produced_targets; coverage })
 
-(* Returns the action's stdout or the empty string if [capture_stdout = false]. *)
+(* Only actions with [capture_stdout] return nonempty stdout. *)
 and execute_anonymous_action_impl
       { Anonymous_action.action; dir; loc; deps; capture_stdout; digest }
   =
@@ -1036,7 +1036,7 @@ and execute_anonymous_action_impl
   let loc = if Loc.is_none loc then Rule.Info.loc Internal ~dir:targets.root else loc in
   let* execution_parameters = execution_parameters ~dir:targets.root in
   let* facts = build_deps deps in
-  let+ { facts = _; targets = _ } =
+  let+ { facts = _; targets = _; coverage } =
     execute_rule_action
       ~rule_kind:(Anonymous_action { capture_stdout; stamp_file = target })
       ~targets
@@ -1046,7 +1046,7 @@ and execute_anonymous_action_impl
       ~facts
       ~execution_parameters
   in
-  if capture_stdout then Io.read_file_exn (Path.build target) else ""
+  (if capture_stdout then Io.read_file_exn (Path.build target) else ""), coverage
 
 and execute_anonymous_action { Rule.Anonymous_action.action; dir; loc } ~capture_stdout =
   let* action, deps =
@@ -1112,7 +1112,7 @@ and build_file_impl path =
     let+ digest = Source_file_copy.build ~src ~dst:path in
     digest, File_target
   | Rule rule ->
-    let* { facts = _; targets } =
+    let* { facts = _; targets; coverage = _ } =
       Memo.push_stack_frame
         (fun () -> execute_rule rule)
         ~human_readable_description:(fun () ->
@@ -1180,8 +1180,7 @@ and current_rule_loc () =
 and dep_on_anonymous_action anon =
   Action_builder.record_success
     (Memo.of_thunk (fun () ->
-       let+ (_ : string) = execute_anonymous_action anon ~capture_stdout:false in
-       ()))
+       execute_anonymous_action anon ~capture_stdout:false >>| ignore))
 
 and dep_on_alias_definition (definition : Rules.Dir_rules.Alias_spec.item) =
   match definition with
@@ -1258,7 +1257,10 @@ and execute_anonymous_action_memo =
        "execute-action"
        ~input:(module Anonymous_action)
        ~initial_store_size:2048
-       ~cutoff:String.equal
+       ~cutoff:
+         (Tuple.T2.equal
+            String.equal
+            (List.equal (Tuple.T2.equal String.equal String.equal)))
        ~on_event:State.on_rule_event
        execute_anonymous_action_impl)
 
@@ -1298,8 +1300,66 @@ and execute_rule_memo =
        execute_rule_impl)
 ;;
 
-let execute_action_stdout anon = execute_anonymous_action anon ~capture_stdout:true
+let execute_action_stdout anon =
+  execute_anonymous_action anon ~capture_stdout:true >>| fst
+;;
+
 let () = Load_rules.set_current_rule_loc current_rule_loc
+
+(* Follow aliases and their immediate outputs, stopping at the actions that
+   produce them. Generators and other prerequisites don't measure tests.
+   Depend on the action results directly: their coverage can change even
+   when the normal output digests and anonymous stamps stay the same. *)
+let alias_coverage =
+  let file path =
+    let* rule = Load_rules.get_rule path in
+    match rule with
+    | None -> Memo.return None
+    | Some rule ->
+      let+ { coverage; _ } = execute_rule rule in
+      Option.some_if (not (List.is_empty coverage)) coverage
+  in
+  Memo.create
+    "alias-coverage"
+    ~input:(module Alias)
+    (fun root ->
+       let visited = Table.create (module Alias) 16 in
+       let rec visit alias =
+         match Table.add visited alias () with
+         | Error _ -> Memo.return []
+         | Ok () ->
+           let+ outputs =
+             Load_rules.get_alias_definition alias
+             >>= Memo.parallel_map ~f:(fun (loc, definition) ->
+               Memo.push_stack_frame
+                 ~human_readable_description:(fun () -> Alias.describe alias ~loc)
+                 (fun () -> collect definition))
+           in
+           List.concat outputs
+       and collect (definition : Rules.Dir_rules.Alias_spec.item) =
+         match definition with
+         | Action anon ->
+           let+ _, coverage = execute_anonymous_action anon ~capture_stdout:false in
+           if List.is_empty coverage then [] else [ coverage ]
+         | Deps deps ->
+           let* (), facts = Action_builder.evaluate_and_collect_facts deps in
+           let aliases =
+             Dep.Map.to_list_filter_map facts ~f:(fun dep _ ->
+               match dep with
+               | Alias a -> Some a
+               | _ -> None)
+           in
+           let paths =
+             Dep.Facts.paths facts ~expand_aliases:false
+             |> Path.Set.to_list_filter_map ~f:Path.as_in_build_dir
+           in
+           let+ direct = Memo.List.filter_map paths ~f:file
+           and+ nested = Memo.List.concat_map aliases ~f:visit in
+           direct @ nested
+       in
+       visit root)
+  |> Memo.exec
+;;
 
 (* Here we are doing a O(log |S|) lookup in a set S of files in the build
    directory [dir]. We could memoize these lookups, but it doesn't seem to be

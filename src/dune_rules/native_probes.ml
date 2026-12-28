@@ -1,9 +1,9 @@
 open Import
-module Coverage = Dune_engine.Native_coverage
 
-let flags cm_kind =
+let flags ~ctx cm_kind =
   match (cm_kind : Lib_mode.Cm_kind.t) with
-  | Ocaml Cmx when Coverage.enabled () -> Command.Args.As [ "-g"; "-S" ]
+  | Ocaml Cmx when Context_name.is_coverage (Context.name ctx) ->
+    Command.Args.As [ "-g"; "-S" ]
   | _ -> Command.Args.empty
 ;;
 
@@ -119,7 +119,7 @@ module Assemble = Action_ext.Make (struct
 
 let instrument ~ctx ~(ocaml : Ocaml_toolchain.t) ~obj action =
   match obj with
-  | Some obj when Coverage.enabled () ->
+  | Some obj when Context_name.is_coverage (Context.name ctx) ->
     let config = ocaml.ocaml_config in
     let { Ocaml_config.Prog_and_args.prog; args } = Ocaml_config.asm config in
     let base = Filename.basename prog in
@@ -234,8 +234,8 @@ let runtime_file dir = Path.Build.relative dir "native-coverage.c"
 let script_file dir = Path.Build.relative dir "native-coverage.ld"
 
 (* Share tracked link inputs across all executables in a context. *)
-let gen_rules ~dir =
-  if not (Coverage.enabled ())
+let gen_rules ~ctx ~dir =
+  if not (Context_name.is_coverage ctx)
   then Memo.return ()
   else
     Memo.parallel_iter
@@ -255,4 +255,49 @@ let link_flags ctx =
   let script = Path.build (script_file dir) in
   Command.Args.S
     [ A "-ccopt"; Dep stub; A "-ccopt"; Concat ("", [ A "-Wl,-T,"; Dep script ]) ]
+;;
+
+let report ~ctx ~dir =
+  let source_dir = Path.Build.drop_build_context_exn (Path.Build.parent_exn dir) in
+  let test_dir =
+    Path.Build.append_source
+      (Context_name.build_dir (Context_name.coverage ctx))
+      source_dir
+  in
+  let output = Path.Build.relative dir "coverage" in
+  let build =
+    let open Action_builder.O in
+    let* facts =
+      Alias_rec.dep_on_alias_rec Alias0.runtest test_dir
+      |> Action_builder.ignore
+      |> Action_builder.facts
+    in
+    match facts with
+    | None -> Action_builder.return (Dune_engine.Native_coverage.preview ~output)
+    | Some facts ->
+      let aliases =
+        Dep.Map.to_list_filter_map facts ~f:(fun dep _ ->
+          match dep with
+          | Alias alias -> Some alias
+          | _ -> None)
+      in
+      Action_builder.of_memo
+        (let open Memo.O in
+         let* actions = Memo.parallel_map aliases ~f:Build_system.alias_coverage in
+         Dune_engine.Native_coverage.report (List.concat actions) ~output)
+  in
+  let targets =
+    Targets.create ~files:Path.Build.Set.empty ~dirs:(Path.Build.Set.singleton output)
+  in
+  let rules =
+    Rules.collect_unit (fun () ->
+      let open Memo.O in
+      let* () = Rules.Produce.rule (Rule.make ~targets build) in
+      Rules.Produce.Alias.add_deps
+        (Alias.make ~dir Alias0.coverage)
+        (Action_builder.path (Path.build output)))
+  in
+  Build_config.Gen_rules.make
+    ~directory_targets:(Path.Build.Map.singleton output Loc.none)
+    rules
 ;;

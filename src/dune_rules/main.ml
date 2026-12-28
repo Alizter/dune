@@ -52,7 +52,7 @@ let execution_parameters ~sandbox_actions =
           (* Only workspace actions are measured. In particular, package builds
              in the private context retain their normal cache keys. *)
           let ep =
-            if Dune_engine.Native_coverage.enabled ()
+            if Context_name.is_coverage context
             then Execution_parameters.set_collect_coverage true ep
             else ep
           in

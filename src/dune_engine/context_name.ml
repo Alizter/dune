@@ -37,6 +37,28 @@ include (
   end) :
     Stringlike with type t := t)
 
+(* A leading dot keeps these names out of workspace declarations. Allow
+   them when unpacking build paths, without changing the public decoder. *)
+let coverage_prefix = ".coverage-"
+let is_coverage t = String.starts_with ~prefix:coverage_prefix t
+let coverage t = coverage_prefix ^ t
+
+let without_coverage t =
+  Option.value (String.drop_prefix t ~prefix:coverage_prefix) ~default:t
+;;
+
+let of_string_opt name =
+  if is_coverage name
+  then Option.map (of_string_opt (without_coverage name)) ~f:coverage
+  else of_string_opt name
+;;
+
+let of_string name =
+  if is_coverage name
+  then coverage (of_string (without_coverage name))
+  else of_string name
+;;
+
 let target t ~toolchain = sprintf "%s.%s" (to_string t) (to_string toolchain)
 let compare = String.compare
 

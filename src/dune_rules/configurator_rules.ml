@@ -49,16 +49,20 @@ let gen_rules (ctx : Build_context.t) (ocaml : Ocaml_toolchain.t Action_builder.
 ;;
 
 let force_files =
-  Memo.lazy_ ~name:"force-configuration-files" (fun () ->
-    let* ctxs = Context.DB.all () in
-    let files =
-      List.concat_map ctxs ~f:(fun t ->
-        let build_context = Context.build_context t in
-        [ Path.build (configurator_v1 build_context)
-        ; Path.build (configurator_v2 build_context)
-        ])
-    in
-    Memo.parallel_iter files ~f:Build_system.build_file)
+  let force context =
+    let ctx = Context.build_context context in
+    Memo.parallel_iter
+      [ Path.build (configurator_v1 ctx); Path.build (configurator_v2 ctx) ]
+      ~f:Build_system.build_file
+  in
+  let ordinary =
+    Memo.lazy_ ~name:"force-configuration-files" (fun () ->
+      Context.DB.all () >>= Memo.parallel_iter ~f:force)
+  in
+  fun context ->
+    if Context_name.is_coverage (Context.name context)
+    then force context
+    else Memo.Lazy.force ordinary
 ;;
 
 let gen_rules (name : Context_name.t) =

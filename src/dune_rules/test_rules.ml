@@ -187,6 +187,14 @@ let rules (t : Tests.t) ~sctx ~dir ~scope ~expander ~dir_contents =
                    |> Simple_rules.interpret_and_add_locks ~expander t.locks))
                 >>= Super_context.add_rule_get_targets sctx ~dir ~mode ~loc
               in
+              let* () =
+                Memo.when_
+                  (Context_name.is_coverage (Context.name (Super_context.context sctx)))
+                  (fun () ->
+                     Rules.Produce.Alias.add_deps
+                       alias
+                       (Action_builder.path (Path.build diff.file2)))
+              in
               let action =
                 let open Action_builder.O in
                 let+ () = Action_builder.paths [ diff.file1; Path.build diff.file2 ] in

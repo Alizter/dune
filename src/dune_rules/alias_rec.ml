@@ -91,9 +91,20 @@ let dep_on_alias_rec name dir =
   >>= function
   | None -> Action_builder.return Alias_status.Not_defined
   | Some src_dir ->
-    Map_reduce.map_reduce
-      src_dir
-      ~traverse:Source_dir_status.Set.normal_only
-      ~trace_event_name:"Alias builder"
-      ~f
+    let* status =
+      Map_reduce.map_reduce
+        src_dir
+        ~traverse:Source_dir_status.Set.normal_only
+        ~trace_event_name:"Alias builder"
+        ~f
+    in
+    (* A single report covers the requested subtree. Give existing project
+       aliases precedence and avoid one report per descendant directory. *)
+    (match status with
+     | Not_defined when Alias.Name.equal name Alias0.coverage ->
+       let+ info =
+         dep_on_alias (Path.Build.relative_fname dir Filename.dune_dir_basename)
+       in
+       info.alias_status
+     | _ -> Action_builder.return status)
 ;;

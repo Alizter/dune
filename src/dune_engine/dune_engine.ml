@@ -5,7 +5,6 @@ module Dep = Dep
 module Action = Action
 module Action_ext = Action_ext
 module Action_plugin = Action_plugin
-module Action_trace = Action_trace
 module Native_coverage = Native_coverage
 module Utils = Utils
 module Dir_set = Dir_set

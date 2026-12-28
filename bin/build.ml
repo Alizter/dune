@@ -114,7 +114,7 @@ let build =
             $(b,DESCRIPTION) section for the accepted forms. Can be repeated.")
   in
   let term =
-    let+ builder, coverage = Coverage.term
+    let+ builder = Common.Builder.term
     and+ targets = Arg.(value & pos_all dep [] name_)
     and+ aliases_rec =
       Arg.(
@@ -164,7 +164,6 @@ let build =
        it. *)
     match Global_lock.lock () with
     | Error lock_held_by ->
-      Coverage.reject_forwarding coverage;
       if Common.action_runner_requested common
       then
         User_error.raise
@@ -198,7 +197,7 @@ let build =
         >>| Rpc.Rpc_common.wrap_build_outcome_exn ~print_on_success:true)
     | Ok () ->
       let request setup = Target.interpret_targets (Common.root common) setup targets in
-      Coverage.run coverage (fun () -> run_build_command ~common ~config ~request)
+      run_build_command ~common ~config ~request
   in
   Cmd.v (Cmd.info "build" ~doc ~man ~envs:Common.envs) term
 ;;

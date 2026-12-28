@@ -347,41 +347,38 @@ let create ~(context : Context.t) ~(host : t option) ~packages =
     ~context_env:env
 ;;
 
-let all =
-  Memo.lazy_ ~name:"Super_context.all" (fun () ->
-    let* packages = Dune_load.packages ()
-    and* contexts = Context.DB.all () in
-    let rec sctxs =
-      lazy
-        (Context_name.Map.of_list_map_exn contexts ~f:(fun (c : Context.t) ->
-           Context.name c, Memo.Lazy.create ~name:"make_sctx" (fun () -> make_sctx c)))
-    and make_sctx (context : Context.t) =
-      let* host =
-        match Context.for_host context with
-        | None -> Memo.return None
-        | Some h ->
-          let+ sctx =
-            h
-            >>| Context.name
-            >>| Context_name.Map.find_exn (Lazy.force sctxs)
-            >>= Memo.Lazy.force
-          in
-          Some sctx
-      in
-      create ~host ~context ~packages
-    in
-    let module Context_map = Memo.Map (Context_name.Map) in
-    Context_map.parallel_map (Lazy.force sctxs) ~f:(fun _ sctx -> Memo.Lazy.force sctx))
+let find_exn =
+  Memo.create_rec
+    "make_sctx"
+    ~input:(module Context_name)
+    (fun find name ->
+       let* context = Context.DB.get name in
+       let* host =
+         match Context.for_host context with
+         | None -> Memo.return None
+         | Some h ->
+           let+ sctx = h >>| Context.name >>= find in
+           Some sctx
+       and* packages = Dune_load.packages () in
+       create ~host ~context ~packages)
+  |> Memo.exec
 ;;
 
 let find name =
-  let+ all = Memo.Lazy.force all in
-  Context_name.Map.find all name
+  let* valid = Per_context.valid name in
+  if valid then find_exn name >>| Option.some else Memo.return None
 ;;
 
-let find_exn name =
-  let+ all = Memo.Lazy.force all in
-  Context_name.Map.find_exn all name
+let all =
+  Memo.lazy_ ~name:"Super_context.all" (fun () ->
+    let* contexts = Context.DB.all () in
+    let+ pairs =
+      Memo.parallel_map contexts ~f:(fun context ->
+        let name = Context.name context in
+        let+ sctx = find_exn name in
+        name, sctx)
+    in
+    Context_name.Map.of_list_exn pairs)
 ;;
 
 let all_init_deferred () =

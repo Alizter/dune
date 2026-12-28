@@ -324,7 +324,7 @@ let prepare_exec_via_rpc_server
   prog, args, extend_with_staging_env context Env.initial
 ;;
 
-let exec_building_directly ~coverage ~common ~config ~context ~prog ~args ~no_rebuild =
+let exec_building_directly ~common ~config ~context ~prog ~args ~no_rebuild =
   let root = Common.root common in
   let prepare () =
     let open Memo.O in
@@ -361,28 +361,6 @@ let exec_building_directly ~coverage ~common ~config ~context ~prog ~args ~no_re
       | exit_code -> Console.printf "Program exited with code [%d]" exit_code
     in
     Build.run_build_command_poll ~common ~config ~sticky_goal:(Some goal)
-  | No when coverage ->
-    let code =
-      Coverage.run coverage (fun () ->
-        Scheduler_setup.go_with_rpc_server ~common ~config (fun () ->
-          let open Fiber.O in
-          let* path, args, env = Build_system.run_exn prepare in
-          Dune_engine.Native_coverage.reset ();
-          let module Trace = Dune_engine.Action_trace in
-          let trace = Trace.create ~coverage:true (Dune_digest.string "exec") in
-          let env = Trace.add_to_env trace env in
-          let+ code, coverage =
-            Trace.run trace (fun () ->
-              Dune_engine.Process.run_inherit_std_in_out
-                ~dir:(Path.of_string Fpath.initial_cwd)
-                ~env
-                path
-                args)
-          in
-          Dune_engine.Native_coverage.merge coverage;
-          code))
-    in
-    if code <> 0 then exit code
   | No ->
     let path, args, env =
       Scheduler_setup.go_with_rpc_server ~common ~config (fun () ->
@@ -392,7 +370,7 @@ let exec_building_directly ~coverage ~common ~config ~context ~prog ~args ~no_re
 ;;
 
 let term : unit Term.t =
-  let+ builder, coverage = Coverage.term
+  let+ builder = Common.Builder.term
   and+ context = Common.context_arg ~doc:(Some {|Run the command in this build context.|})
   and+ prog =
     (* CR-someday Alizter: document this option *)
@@ -409,12 +387,9 @@ let term : unit Term.t =
   (* TODO we should make sure to finalize the current backend before exiting dune.
      For watch mode, we should finalize the backend and then restart it in between
      runs. *)
-  if coverage && no_rebuild
-  then User_error.raise [ Pp.text "--coverage requires rebuilding the executable." ];
   let common, config = Common.init_build builder in
   match Global_lock.lock () with
   | Error lock_held_by ->
-    Coverage.reject_forwarding coverage;
     (match Common.watch common with
      | Yes _ ->
        User_error.raise
@@ -439,8 +414,7 @@ let term : unit Term.t =
            lock_held_by
        in
        Util.restore_cwd_and_execve (Common.root common) prog args env)
-  | Ok () ->
-    exec_building_directly ~coverage ~common ~config ~context ~prog ~args ~no_rebuild
+  | Ok () -> exec_building_directly ~common ~config ~context ~prog ~args ~no_rebuild
 ;;
 
 let command = Cmd.v info term
