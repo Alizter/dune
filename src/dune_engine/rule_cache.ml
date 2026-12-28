@@ -177,7 +177,7 @@ let lookup_impl ~rule_digest ~targets ~env ~build_deps =
         let* deps = Memo.run (build_deps deps) in
         let new_digest =
           let d = Digest.Manual.create () in
-          Dep.Facts.digest deps d ~env ~dir:Workspace;
+          Dep.Facts.digest deps d ~env;
           Digest.Manual.get d
         in
         if Digest.equal old_digest new_digest

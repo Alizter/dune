@@ -346,14 +346,10 @@ let select_sandbox_mode (config : Sandbox_config.t) ~loc ~sandboxing_preference 
          ])
 ;;
 
-let digest_target_paths d (targets : Targets.Validated.t) ~dir =
-  let root =
-    match (dir : Dpath.For_digest.t) with
-    | Workspace -> Path.Build.to_string targets.root
-    | Dir _ | Relocatable _ -> Dpath.For_digest.reach (Path.build targets.root) ~from:dir
-  in
+let digest_target_paths d (targets : Targets.Validated.t) =
+  let root = Path.Build.to_string targets.root in
   let digest_target_path =
-    if Path.Build.equal targets.root Path.Build.root || String.equal root "."
+    if Path.Build.equal targets.root Path.Build.root
     then fun name -> Digest.Manual.string d (Filename.to_string name)
     else
       fun name ->
@@ -433,14 +429,9 @@ let compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_paramet
     Digest.Manual.int d rule_digest_version;
     (* Update when changing the rule digest scheme. *)
     Digest.Manual.repr d Sandbox_mode.repr sandbox_mode;
-    let dir : Dpath.For_digest.t =
-      match Execution_parameters.cache_key_root execution_parameters with
-      | None -> Workspace
-      | Some root -> Relocatable root
-    in
-    Dep.Facts.digest facts d ~env ~dir;
-    digest_target_paths d targets ~dir;
-    Action.digest d action ~dir;
+    Dep.Facts.digest facts d ~env;
+    digest_target_paths d targets;
+    Action.digest d action;
     Digest.Manual.bool d can_go_in_shared_cache;
     Digest.Manual.bool d can_use_sandbox_policy;
     digest_locks d locks;
@@ -728,7 +719,7 @@ and execute_action_for_rule
           in
           let digest =
             let d = Digest.Manual.create () in
-            Dep.Facts.digest facts d ~env ~dir:Workspace;
+            Dep.Facts.digest facts d ~env;
             Digest.Manual.get d
           in
           dynamic_deps_stages := (deps, digest) :: !dynamic_deps_stages
@@ -904,19 +895,8 @@ and execute_rule_action
       let force_rerun = !Clflags.force && is_test in
       force_rerun || Dep.Map.mem facts Dep.universe
     in
-    let shared_digest =
-      compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters
-    in
-    (* The workspace digest also names the sandbox and action trace. Two
-       contexts may build the same package concurrently on a cold cache. *)
     let rule_digest =
-      if Option.is_some (Execution_parameters.cache_key_root execution_parameters)
-      then (
-        let d = Digest.Manual.create () in
-        Digest.Manual.digest d shared_digest;
-        Digest.Manual.string d (Path.Build.to_string targets.root);
-        Digest.Manual.get d)
-      else shared_digest
+      compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters
     in
     let* (produced_targets : Digest.t Targets.Produced.t) =
       (* Step I. Check if the workspace-local cache is up to date. *)
@@ -954,10 +934,7 @@ and execute_rule_action
         in
         let* produced_targets, dynamic_deps_stages =
           (* Step III. Try to restore artifacts from the shared cache. *)
-          Dune_cache.Shared.lookup
-            ~can_go_in_shared_cache
-            ~rule_digest:shared_digest
-            ~targets
+          Dune_cache.Shared.lookup ~can_go_in_shared_cache ~rule_digest ~targets
           >>= function
           | Some produced_targets ->
             (* Rules with dynamic deps can't be stored to the shared cache
@@ -993,7 +970,7 @@ and execute_rule_action
               Dune_cache.Shared.examine_targets_and_store
                 ~can_go_in_shared_cache
                 ~loc
-                ~rule_digest:shared_digest
+                ~rule_digest
                 ~produced_targets:exec_result.produced_targets
             in
             Fiber.return (produced_targets, exec_result.dynamic_deps_stages)
@@ -1083,7 +1060,7 @@ and execute_anonymous_action { Rule.Anonymous_action.action; dir; loc } ~capture
          environment: https://github.com/ocaml/dune/issues/4382 *)
       digest_env_subset d deps env;
       Dep.Set.digest deps d;
-      Action.digest d action_ast ~dir:Workspace;
+      Action.digest d action_ast;
       digest_locks d locks;
       Digest.Manual.string d (Path.Build.to_string dir);
       Digest.Manual.bool d capture_stdout;

@@ -87,30 +87,3 @@ let describe_target fn =
 ;;
 
 type t = Path.t
-
-module For_digest = struct
-  type t =
-    | Workspace
-    | Dir of Path.t
-    | Relocatable of Path.Build.t
-
-  let reach path ~from =
-    match from with
-    | Workspace -> Path.to_string path
-    | Dir dir -> Path.reach path ~from:dir
-    | Relocatable root ->
-      (match path with
-       | In_build_dir p ->
-         let p = Path.Build.local p in
-         (match Path.Local.descendant p ~of_:(Path.Build.local root) with
-          | Some local -> Path.Local.to_string local
-          | None ->
-            (* Inputs outside the relocated tree (e.g. a generated lock
-               directory) keep their identity relative to the build root. *)
-            "../" ^ Path.Local.to_string p)
-       (* A workspace source and a package file may have the same local
-          name. Normalized local paths never begin with "./". *)
-       | In_source_tree _ -> "./" ^ Path.to_string path
-       | External _ -> Path.to_string path)
-  ;;
-end

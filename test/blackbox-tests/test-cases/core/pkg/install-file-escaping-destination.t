@@ -17,18 +17,3 @@ installed.
   > EOF2
   $ build_pkg consumer
   meta
-
-A destination outside the entire installation cannot be recorded relative
-to the package prefix.
-
-  $ make_lockpkg outside <<'EOF'
-  > (version 1)
-  > (build
-  >  (progn
-  >   (write-file tool contents)
-  >   (write-file outside.install "bin: [ \"tool\" {\"../../tool\"} ]")))
-  > EOF
-  $ build_pkg outside > log 2>&1
-  [1]
-  $ tr '\n' ' ' < log | grep -o 'outside the package prefix'
-  outside the package prefix

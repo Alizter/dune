@@ -35,12 +35,3 @@ module Build : sig
   val anonymous_actions_dir : t
   val anonymous_actions_dir_basename : Filename.t
 end
-
-module For_digest : sig
-  type t =
-    | Workspace
-    | Dir of Path.t
-    | Relocatable of Path.Build.t
-
-  val reach : Path.t -> from:t -> string
-end

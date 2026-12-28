@@ -38,18 +38,12 @@ let execution_parameters ~sandbox_actions =
       if Context_name.equal context Private_context.t.name
       then (
         match Path.Build.explode path |> Filename.L.to_string with
-        | _ :: ctx :: ((".pkg" | ".dev-tool") as kind) :: _ ->
-          let root = Path.Build.L.relative Private_context.t.build_dir [ ctx; kind ] in
-          ep
-          |> Execution_parameters.set_use_sandbox_policy true
-          |> Execution_parameters.set_cache_key_root root
-          |> Memo.return
+        | _ :: _ :: (".pkg" | ".dev-tool") :: _ ->
+          Memo.return (Execution_parameters.set_use_sandbox_policy true ep)
         | _ -> Memo.return ep)
-      else if Context_name.equal context Fetch_rules.context.name
-      then
-        Memo.return
-          (Execution_parameters.set_cache_key_root Fetch_rules.context.build_dir ep)
-      else if Context_name.equal context Lock_dir.context.name
+      else if
+        Context_name.equal context Fetch_rules.context.name
+        || Context_name.equal context Lock_dir.context.name
       then Memo.return ep
       else (
         match Install.Context.analyze_path context source with

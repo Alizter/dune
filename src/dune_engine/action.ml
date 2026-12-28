@@ -122,18 +122,17 @@ include Monoid.Make (struct
 
 let digest =
   let open Dune_digest.Manual in
-  let open Dpath.For_digest in
   let digest_outputs d outputs = repr d Outputs.repr outputs in
   let digest_inputs d inputs = repr d Inputs.repr inputs in
   let digest_file_perm d perm = repr d File_perm.repr perm in
   let digest_mode d mode = repr d Diff.Mode.repr mode in
   let digest_program d ~dir (program : Prog.t) =
     match program with
-    | Ok p -> string d (reach p ~from:dir)
+    | Ok p -> string d (Path.reach p ~from:dir)
     | Error e -> string d (Filename.to_string e.program)
   in
-  let digest_path d ~dir path = string d (reach path ~from:dir) in
-  let digest_target d ~dir target = string d (reach (Path.build target) ~from:dir) in
+  let digest_path d ~dir path = string d (Path.reach path ~from:dir) in
+  let digest_target d ~dir target = string d (Path.reach (Path.build target) ~from:dir) in
   let digest_ext
         d
         ~dir
@@ -143,8 +142,8 @@ let digest =
       d
       (A.Spec.encode
          A.v
-         (fun p -> Sexp.Atom (reach p ~from:dir))
-         (fun p -> Sexp.Atom (reach (Path.build p) ~from:dir)))
+         (fun p -> Sexp.Atom (Path.reach p ~from:dir))
+         (fun p -> Sexp.Atom (Path.reach (Path.build p) ~from:dir)))
   in
   let rec loop d t ~dir =
     match t with
@@ -160,7 +159,7 @@ let digest =
     | Chdir (path, t) ->
       int d 2;
       digest_target d ~dir path;
-      loop d t ~dir:(Dir (Path.build path))
+      loop d t ~dir:(Path.build path)
     | Setenv (var, value, t) ->
       int d 3;
       string d (Env.Var.to_string var);
@@ -259,7 +258,7 @@ let digest =
       digest_path d ~dir path;
       loop d t ~dir
   in
-  loop
+  fun d t -> loop d t ~dir:Path.root
 ;;
 
 let empty = Progn []

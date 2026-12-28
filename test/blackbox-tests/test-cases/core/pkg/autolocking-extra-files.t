@@ -1,14 +1,8 @@
-Autolocking with extra files
+Test to make sure that autlocking with extra files works
 
-  $ export DUNE_CACHE=enabled
-  $ export DUNE_CACHE_ROOT=$PWD/_cache
-  $ export DUNE_TRACE=cache
   $ mkrepo
   $ add_mock_repo_if_needed
-  $ mkdir _src
-  $ echo source > _src/input
   $ mkpkg ocamlbuild <<EOF
-  > url { src: "file://$PWD/_src" }
   > build: [
   >  ["cat" "foo"]
   > ]
@@ -47,12 +41,3 @@ Autolocking correctly handles packages with extra files (patches)
   $ dune build @pkg-install 2>&1
   patched
 
-The patch stays under default/.lock. The package sources sort after the
-patch in default/.pkg and before it in alt/.pkg. Both builds should use
-the same cache entry.
-
-  $ echo '(context default)' >> dune-workspace
-  $ echo '(context (default (name alt)))' >> dune-workspace
-  $ dune build @pkg-install
-  $ dune trace cat | jq_dune -sr 'cacheHitsMatching("/[.]pkg/ocamlbuild/target$").target'
-  _build/_private/alt/.pkg/ocamlbuild/target

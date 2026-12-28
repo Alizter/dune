@@ -242,7 +242,7 @@ module Fact = struct
 
     let[@inline always] file d path file_digest =
       Digest.Manual.int d 1;
-      Digest.Manual.string d path;
+      Digest.Manual.string d (Path.to_string path);
       Digest.Manual.digest d file_digest
     ;;
 
@@ -259,7 +259,7 @@ module Fact = struct
 
     let[@inline always] unstaged_file d path file_digest =
       Digest.Manual.int d 4;
-      Digest.Manual.string d path;
+      Digest.Manual.string d (Path.to_string path);
       Digest.Manual.digest d file_digest
     ;;
   end
@@ -428,16 +428,14 @@ module Facts = struct
     Fact.Files.group fact_files paths
   ;;
 
-  let digest t digest ~env ~dir =
-    let add dep (fact : Fact.t) =
+  let digest t digest ~env =
+    Map.iteri t ~f:(fun dep (fact : Fact.t) ->
       match dep, fact with
       | Env var, Nothing ->
         Fact.Stable_for_digest.env digest (Env.Var.to_string var) (Env.get env var)
       | Universe, Nothing -> ()
-      | Unstaged_file _, File (p, d) ->
-        Fact.Stable_for_digest.unstaged_file digest (Dpath.For_digest.reach p ~from:dir) d
-      | File _, File (p, d) ->
-        Fact.Stable_for_digest.file digest (Dpath.For_digest.reach p ~from:dir) d
+      | Unstaged_file _, File (p, d) -> Fact.Stable_for_digest.unstaged_file digest p d
+      | File _, File (p, d) -> Fact.Stable_for_digest.file digest p d
       | File_selector _, File_selector { file_selector_digest; facts } ->
         Fact.Stable_for_digest.file_selector digest file_selector_digest facts.digest
       | Alias _, Alias ps -> Fact.Stable_for_digest.alias digest ps.digest
@@ -445,25 +443,6 @@ module Facts = struct
         , (Nothing | File _ | File_selector _ | Alias _) ) ->
         Code_error.raise
           "Dep.Facts.digest: dep and fact mismatch"
-          [ "dep", T.to_dyn dep; "fact", Fact.to_dyn fact ]
-    in
-    match dir with
-    | Workspace | Dir _ -> Map.iteri t ~f:add
-    | Relocatable root ->
-      (* Moving a subtree preserves the order of paths within it, but
-         changes their position relative to inputs elsewhere in the build
-         directory. Visit each group separately to avoid re-sorting. *)
-      let root = Path.build root in
-      let visit ~inside =
-        Map.iteri t ~f:(fun dep fact ->
-          let in_tree =
-            match (fact : Fact.t) with
-            | File (p, _) -> Path.is_descendant p ~of_:root
-            | Nothing | Alias _ | File_selector _ -> false
-          in
-          if Bool.equal in_tree inside then add dep fact)
-      in
-      visit ~inside:false;
-      visit ~inside:true
+          [ "dep", T.to_dyn dep; "fact", Fact.to_dyn fact ])
   ;;
 end

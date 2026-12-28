@@ -57,10 +57,6 @@ val set_action_project_root : Path.Source.t option -> t -> t
 val set_sandbox_actions : bool -> t -> t
 val set_use_sandbox_policy : bool -> t -> t
 
-(** Hash paths under this root relative to it for the shared cache. Only
-    for rules whose outputs can be used after moving the installation. *)
-val set_cache_key_root : Path.Build.t -> t -> t
-
 (** {1 Accessors} *)
 
 val expand_aliases_in_sandbox : t -> bool
@@ -71,4 +67,3 @@ val action_stderr_limit : t -> Action_output_limit.t
 val workspace_root_to_build_path_prefix_map : t -> Workspace_root_for_build_prefix_map.t
 val action_project_root : t -> Path.Source.t option
 val use_sandbox_policy : t -> bool
-val cache_key_root : t -> Path.Build.t option
