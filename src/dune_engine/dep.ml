@@ -124,12 +124,8 @@ module Fact = struct
     (* The caller should ensure that [files] and [digests] are listed in the same order *)
     let combined_digest ?empty_dir (files : Path.t list) (digests : Digest.t list) =
       let d = Digest.Manual.create () in
-      Digest.Manual.option
-        d
-        ~f:(fun d path -> Digest.Manual.string d (Path.Build.to_string path))
-        empty_dir;
-      Digest.Manual.list d files ~f:(fun d path ->
-        Digest.Manual.string d (Path.to_string path));
+      Digest.Manual.option d ~f:(fun d -> Digest.Manual.repr d Path.Build.repr) empty_dir;
+      Digest.Manual.list d files ~f:(fun d path -> Digest.Manual.repr d Path.repr path);
       Digest.Manual.list d digests ~f:Digest.Manual.digest;
       Digest.Manual.get d
     ;;
@@ -242,7 +238,7 @@ module Fact = struct
 
     let[@inline always] file d path file_digest =
       Digest.Manual.int d 1;
-      Digest.Manual.string d (Path.to_string path);
+      Digest.Manual.repr d Path.repr path;
       Digest.Manual.digest d file_digest
     ;;
 
@@ -259,7 +255,7 @@ module Fact = struct
 
     let[@inline always] unstaged_file d path file_digest =
       Digest.Manual.int d 4;
-      Digest.Manual.string d (Path.to_string path);
+      Digest.Manual.repr d Path.repr path;
       Digest.Manual.digest d file_digest
     ;;
   end
@@ -329,10 +325,10 @@ module Set = struct
         Digest.Manual.string digest (Env.Var.to_string var)
       | File path ->
         Digest.Manual.int digest 1;
-        Digest.Manual.string digest (Path.to_string path)
+        Digest.Manual.repr digest Path.repr path
       | Alias alias ->
         Digest.Manual.int digest 2;
-        Digest.Manual.string digest (Path.Build.to_string (Alias.dir alias));
+        Digest.Manual.repr digest Path.Build.repr (Alias.dir alias);
         Digest.Manual.string digest (Alias.Name.to_string (Alias.name alias))
       | File_selector selector ->
         let selector_digest = File_selector.digest selector in
@@ -341,7 +337,7 @@ module Set = struct
       | Universe -> Digest.Manual.int digest 4
       | Unstaged_file path ->
         Digest.Manual.int digest 5;
-        Digest.Manual.string digest (Path.to_string path))
+        Digest.Manual.repr digest Path.repr path)
   ;;
 end
 
