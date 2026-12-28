@@ -347,18 +347,8 @@ let select_sandbox_mode (config : Sandbox_config.t) ~loc ~sandboxing_preference 
 ;;
 
 let digest_target_paths d (targets : Targets.Validated.t) =
-  let root = Path.Build.to_string targets.root in
-  let digest_target_path =
-    if Path.Build.equal targets.root Path.Build.root
-    then fun name -> Digest.Manual.string d (Filename.to_string name)
-    else
-      fun name ->
-        Digest.Manual.string_with_separator
-          d
-          root
-          ~separator:"/"
-          (Filename.to_string name)
-  in
+  Digest.Manual.repr d Path.Build.repr targets.root;
+  let digest_target_path name = Digest.Manual.string d (Filename.to_string name) in
   Digest.Manual.int d (Filename.Set.cardinal targets.files);
   Filename.Set.iter targets.files ~f:digest_target_path;
   Digest.Manual.int d (Filename.Set.cardinal targets.dirs);
@@ -367,7 +357,7 @@ let digest_target_paths d (targets : Targets.Validated.t) =
 
 let digest_locks d locks =
   Digest.Manual.int d (Path.Set.cardinal locks);
-  Path.Set.iter locks ~f:(fun path -> Digest.Manual.string d (Path.to_string path))
+  Path.Set.iter locks ~f:(Digest.Manual.repr d Path.repr)
 ;;
 
 let digest_sandbox_config d sandbox =
@@ -401,7 +391,7 @@ let digest_env_subset d deps env =
 
 (* The current version of the rule digest scheme. We should increment it when
    making any changes to the scheme, to avoid collisions. *)
-let rule_digest_version = 41
+let rule_digest_version = 42
 
 let compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters =
   let { Action.Full.action; props } = action in
@@ -1062,7 +1052,7 @@ and execute_anonymous_action { Rule.Anonymous_action.action; dir; loc } ~capture
       Dep.Set.digest deps d;
       Action.digest d action_ast;
       digest_locks d locks;
-      Digest.Manual.string d (Path.Build.to_string dir);
+      Digest.Manual.repr d Path.Build.repr dir;
       Digest.Manual.bool d capture_stdout;
       Digest.Manual.bool d can_go_in_shared_cache;
       Digest.Manual.bool d can_use_sandbox_policy;

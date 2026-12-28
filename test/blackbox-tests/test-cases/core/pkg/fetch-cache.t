@@ -41,3 +41,7 @@ build should be retrieved from the cache and the build succeed:
   $ dune clean
   $ export DUNE_CACHE=enabled
   $ build_pkg test
+
+The cached download also works offline in a different build directory.
+
+  $ dune build --build-dir _other @pkg-install

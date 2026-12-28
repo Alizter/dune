@@ -16,7 +16,7 @@ Populate the shared cache with the relative build directory.
   $ dune build target
   $ rm -rf _build
 
-Rebuilding with the same directory spelled as an absolute path currently misses
+Rebuilding with the same directory spelled as an absolute path hits
 the shared cache. Inspecting cache events tests the lookup directly, without
 relying on action output or undeclared targets.
 
@@ -30,5 +30,5 @@ relying on action output or undeclared targets.
   >   ]'
   [
     "workspace_local_miss",
-    "miss"
+    "hit"
   ]
