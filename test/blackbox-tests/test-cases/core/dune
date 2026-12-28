@@ -166,3 +166,12 @@
  (applies_to graceful-shutdown.t)
  (enabled_if
   (<> %{system} macosx)))
+
+(cram
+ (applies_to native-coverage.t)
+ (enabled_if
+  (and
+   (= %{system} linux)
+   (= %{architecture} amd64)
+   (= "%{ocaml-config:asm}" as)
+   %{bin-available:ocamlopt})))
