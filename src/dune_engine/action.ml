@@ -126,139 +126,137 @@ let digest =
   let digest_inputs d inputs = repr d Inputs.repr inputs in
   let digest_file_perm d perm = repr d File_perm.repr perm in
   let digest_mode d mode = repr d Diff.Mode.repr mode in
-  let digest_program d ~dir (program : Prog.t) =
+  (* Paths in the action are already resolved. Hash each chdir and the
+     paths it contains independently of the physical build directory. *)
+  let digest_path d path = repr d Path.repr path in
+  let digest_target d target = repr d Path.Build.repr target in
+  let digest_program d (program : Prog.t) =
     match program with
-    | Ok p -> string d (Path.reach p ~from:dir)
-    | Error e -> string d (Filename.to_string e.program)
+    | Ok p -> digest_path d p
+    | Error e -> repr d Repr.string (Filename.to_string e.program)
   in
-  let digest_path d ~dir path = string d (Path.reach path ~from:dir) in
-  let digest_target d ~dir target = string d (Path.reach (Path.build target) ~from:dir) in
   let digest_ext
         d
-        ~dir
         (module A : Ext.Instance with type target = Path.Build.t and type path = Path.t)
     =
-    sexp
-      d
-      (A.Spec.encode
-         A.v
-         (fun p -> Sexp.Atom (Path.reach p ~from:dir))
-         (fun p -> Sexp.Atom (Path.reach (Path.build p) ~from:dir)))
+    let path p = Sexp.of_dyn (Repr.to_dyn Path.repr p) in
+    sexp d (A.Spec.encode A.v path (fun p -> path (Path.build p)))
   in
-  let rec loop d t ~dir =
+  let rec loop d t =
     match t with
     | Run { prog; args; can_run_in_action_runner = _ } ->
       int d 0;
-      digest_program d ~dir prog;
+      digest_program d prog;
       int d (Appendable_list.length args);
       Appendable_list.iter args ~f:(string d)
     | With_accepted_exit_codes (pred, t) ->
       int d 1;
       repr d (Predicate_lang.repr Repr.int) pred;
-      loop d t ~dir
+      loop d t
     | Chdir (path, t) ->
       int d 2;
-      digest_target d ~dir path;
-      loop d t ~dir:(Path.build path)
+      digest_target d path;
+      loop d t
     | Setenv (var, value, t) ->
       int d 3;
       string d (Env.Var.to_string var);
       string d value;
-      loop d t ~dir
+      loop d t
     | Setenv_path (var, path, t) ->
       int d 25;
       string d (Env.Var.to_string var);
-      digest_path d ~dir path;
-      loop d t ~dir
+      digest_path d path;
+      loop d t
     | Redirect_out (outputs, target, perm, t) ->
       int d 4;
       digest_outputs d outputs;
-      digest_target d ~dir target;
+      digest_target d target;
       digest_file_perm d perm;
-      loop d t ~dir
+      loop d t
     | Redirect_in (inputs, path, t) ->
       int d 5;
       digest_inputs d inputs;
-      digest_path d ~dir path;
-      loop d t ~dir
+      digest_path d path;
+      loop d t
     | Redirect_out_atomic (target, t) ->
       int d 24;
-      digest_target d ~dir target;
-      loop d t ~dir
+      digest_target d target;
+      loop d t
     | Ignore (outputs, t) ->
       int d 6;
       digest_outputs d outputs;
-      loop d t ~dir
+      loop d t
     | Progn ts ->
       int d 7;
-      list d ts ~f:(fun d t -> loop d t ~dir)
+      list d ts ~f:loop
     | Concurrent ts ->
       int d 8;
-      list d ts ~f:(fun d t -> loop d t ~dir)
+      list d ts ~f:loop
     | Echo xs ->
       int d 9;
       list d xs ~f:string
     | Cat paths ->
       int d 10;
-      list d paths ~f:(fun d path -> digest_path d ~dir path)
+      list d paths ~f:digest_path
     | Copy (src, dst) ->
       int d 11;
-      digest_path d ~dir src;
-      digest_target d ~dir dst
+      digest_path d src;
+      digest_target d dst
     | Symlink (src, dst) ->
       int d 12;
+      (* The relative link text is part of the output. *)
       let src =
         match Path.Build.parent dst with
         | None -> Path.to_string src
         | Some from -> Path.reach ~from:(Path.build from) src
       in
       string d src;
-      digest_target d ~dir dst
+      digest_target d dst
     | Hardlink (src, dst) ->
       int d 13;
-      digest_path d ~dir src;
-      digest_target d ~dir dst
+      digest_path d src;
+      digest_target d dst
     | Bash { script; can_run_in_action_runner = _ } ->
       int d 14;
       string d script
     | Write_file (target, perm, contents) ->
       int d 15;
-      digest_target d ~dir target;
+      digest_target d target;
       digest_file_perm d perm;
       string d contents
     | Rename (src, dst) ->
       int d 16;
-      digest_target d ~dir src;
-      digest_target d ~dir dst
+      digest_target d src;
+      digest_target d dst
     | Remove_tree target ->
       int d 17;
-      digest_target d ~dir target
+      digest_target d target
     | Mkdir target ->
       int d 18;
-      digest_target d ~dir target
+      digest_target d target
     | Pipe (outputs, ts) ->
       int d 19;
       digest_outputs d outputs;
-      list d ts ~f:(fun d t -> loop d t ~dir)
+      list d ts ~f:loop
     | Diff { optional; mode; directory_diffs; file1; file2 } ->
       int d 20;
       bool d optional;
       digest_mode d mode;
       bool d directory_diffs;
-      digest_path d ~dir file1;
-      digest_target d ~dir file2
+      digest_path d file1;
+      digest_target d file2
     | Extension ext ->
       int d 21;
-      digest_ext d ~dir ext
+      digest_ext d ext
     | System command ->
       int d 22;
       string d command
     | If_file_exists (path, t) ->
       int d 23;
-      digest_path d ~dir path;
-      loop d t ~dir
+      digest_path d path;
+      loop d t
   in
-  fun d t -> loop d t ~dir:Path.root
+  loop
 ;;
 
 let empty = Progn []

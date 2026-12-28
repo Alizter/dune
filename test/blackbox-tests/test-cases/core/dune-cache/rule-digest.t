@@ -28,7 +28,7 @@ report a miss with the digest for every rule it runs.
   >         else empty end' | sort
   > }
 
-Changing the build directory currently changes both digests.
+Changing the build directory leaves both digests unchanged.
 
   $ digests _build > original
   $ digests _alt > relative
@@ -36,10 +36,10 @@ Changing the build directory currently changes both digests.
   $ cat original relative absolute | censor
   alias $DIGEST1
   result $DIGEST2
-  alias $DIGEST3
-  result $DIGEST4
-  alias $DIGEST5
-  result $DIGEST6
+  alias $DIGEST1
+  result $DIGEST2
+  alias $DIGEST1
+  result $DIGEST2
 
 A change to a glob dependency or to a literal that looks like a build
 directory should affect only the rule that uses it. A context change
