@@ -17,12 +17,55 @@ environment variable. In addition to providing an easy way to toggle
 instrumentation of your code, this setup avoids creating a hard dependency on
 the precise instrumentation backend in your project.
 
+Native line coverage (experimental)
+===================================
+
+On Linux x86-64, use a native OCaml compiler configured with the GNU
+assembler and GNU ld. Run one of the following commands from the workspace.
+
+.. code:: console
+
+   $ dune runtest --coverage
+   $ dune build --coverage @integration
+   $ dune exec --coverage ./bin/main.exe
+
+Open ``_build-coverage/lcov.info`` with an LCOV viewer. For example, if
+you have ``genhtml`` installed, run
+
+.. code:: console
+
+   $ genhtml _build-coverage/lcov.info -o _build-coverage/html
+
+Coverage uses a separate build directory by default. An explicit
+``--build-dir`` or ``DUNE_BUILD_DIR`` takes precedence. Each invocation
+replaces the previous report. Failed builds and builds that run no
+measurable code leave no report. With ``exec``, Dune waits for the program
+to exit, records its coverage and returns its exit status.
+
+No instrumentation stanza, extra PPX or lockfile edit is needed. Dune
+uses the selected toolchain, including a compiler installed by Dune
+package management. Dependencies built separately from the lock directory
+are outside the measurement.
+
+The report includes source lines with native debug locations in workspace
+executables that ran. A line counts as hit if any process reached it.
+The values are zero or one, even across multiple executables. The report
+does not measure branches or include code that was never linked into a
+launched executable. For ``build`` and ``runtest``, this includes workspace
+tools run while building the requested targets. For ``exec``, only the
+program and its children contribute.
+
+Coverage relinks native executables to rerun actions that depend on
+them. It can affect timing and memory layout. Use local, one-shot builds.
+Watch mode, forwarding to another Dune instance, action runners and
+``exec --no-build`` are unsupported.
+
 Specifying What to Instrument
 =============================
 
 .. versionadded:: 2.7
 
-Dune instruments code only when its stanza requests an active backend. Add
+For PPX instrumentation, the stanza must request an active backend. Add
 an ``instrumentation`` field to a ``library``, ``library_parameter``,
 ``executable``, ``executables``, ``test``, ``tests``, or ``melange.emit``
 stanza:
