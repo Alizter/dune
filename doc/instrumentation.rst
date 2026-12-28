@@ -20,52 +20,44 @@ the precise instrumentation backend in your project.
 Native line coverage (experimental)
 ===================================
 
-On Linux x86-64, use a native OCaml compiler configured with the GNU
-assembler and GNU ld. Run one of the following commands from the workspace.
+Run the tests in a directory and its subdirectories with native line
+coverage by building the experimental ``@coverage`` alias. No instrumentation
+stanza, extra PPX or lockfile edit is needed.
 
 .. code:: console
 
-   $ dune runtest --coverage
-   $ dune build --coverage @integration
-   $ dune exec --coverage ./bin/main.exe
+   $ dune build @coverage
+   $ dune build @test/integration/coverage
+   $ dune build -w @coverage
 
-Open ``_build-coverage/lcov.info`` with an LCOV viewer. For example, if
-you have ``genhtml`` installed, run
+For the first command, open ``_build/default/.dune/coverage/index.html`` in a
+browser or use ``_build/default/.dune/coverage/lcov.info`` with an LCOV viewer.
+The second command puts both reports in
+``_build/default/test/integration/.dune/coverage/``. The paths follow your build
+directory and context. Each request produces one combined report per
+selected context. If the selected tree already defines a ``coverage`` alias,
+Dune runs that alias instead.
 
-.. code:: console
+Dune selects the same tests as the recursive ``@runtest`` alias, including
+Cram and inline tests. It builds instrumented workspace code separately,
+using the selected compiler and sharing locked dependencies with the
+ordinary build. You can request ``@runtest`` and ``@coverage`` together.
+Dune caches each test's coverage with its other outputs, so an unchanged
+build can regenerate a deleted report without relinking or rerunning tests.
+In watch mode, changing a test input replaces that test's previous hits
+and keeps the results of unchanged tests.
 
-   $ genhtml _build-coverage/lcov.info -o _build-coverage/html
+The report counts each mapped source line once. A line counts as covered
+if any selected test process reached it. Programs started by a test
+contribute to the report. Running a generator to prepare the test does
+not. The denominator includes workspace sources with native debug
+locations in launched executables. It excludes never-launched programs,
+separately built locked packages, bytecode and foreign code.
 
-Coverage uses a separate build directory by default. An explicit
-``--build-dir`` or ``DUNE_BUILD_DIR`` takes precedence. Each invocation
-replaces the previous report. Failed builds and builds with no measurable
-coverage leave no report. With ``exec``, Dune waits for the program
-to exit, records its coverage and returns its exit status.
-
-No instrumentation stanza, extra PPX or lockfile edit is needed. Dune
-uses the selected toolchain, including a compiler installed by Dune
-package management. Dependencies built separately from the lock directory
-are outside the measurement.
-
-The report includes source lines with native debug locations in workspace
-executables that ran. A line counts as hit if any process reached it.
-The values are zero or one, even across multiple executables. The report
-does not measure branches or include code that was never linked into a
-launched executable. For ``build`` and ``runtest``, this includes workspace
-tools run while building the requested targets. For ``exec``, only the
-program and its children contribute.
-
-Dune stores coverage alongside each action's other outputs in the
-workspace cache and, for eligible actions, the shared cache. Each report
-combines the results of the actions needed for the requested targets,
-including cache hits. For example, running ``dune runtest --coverage``
-again can regenerate a deleted report without relinking or rerunning
-unchanged tests. Selecting fewer tests also drops the results of actions
-that are no longer needed. ``dune exec --coverage`` always runs the program.
-
-Instrumentation can affect timing and memory layout. Use local, one-shot
-builds. Watch mode, forwarding to another Dune instance, action runners
-and ``exec --no-build`` are unsupported.
+This backend requires Linux x86-64 and an OCaml native compiler configured
+with GNU as and GNU ld. Instrumentation can affect timing and memory
+layout. A failed test fails the build and may leave a previous report in
+place. Only use the reports after a successful build.
 
 Specifying What to Instrument
 =============================
