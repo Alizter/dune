@@ -36,17 +36,20 @@ let runtest_info =
 let runtest_term =
   (* CR-someday Alizter: document this option *)
   let name = Arg.info [] ~docv:"TEST" ~doc:None in
-  let+ builder = Common.Builder.term
+  let+ builder, coverage = Coverage.term
   and+ test_paths = Arg.(value & pos_all string [ "." ] name) in
   let common, config = Common.init_build builder in
   match Global_lock.lock () with
   | Ok () ->
+    Coverage.run coverage
+    @@ fun () ->
     Build.run_build_command ~common ~config ~request:(fun setup ->
       Runtest_common.make_request
         ~scontexts:setup.scontexts
         ~to_cwd:(Common.root common).to_cwd
         ~test_paths)
   | Error lock_held_by ->
+    Coverage.reject_forwarding coverage;
     let test_paths =
       List.map test_paths ~f:(fun path ->
         let path =

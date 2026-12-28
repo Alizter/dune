@@ -23,7 +23,11 @@ let add_to_env t env =
 ;;
 
 let create digest =
-  let root = Lazy.force action_trace_root in
+  let root =
+    match Native_coverage.directory () with
+    | None -> Lazy.force action_trace_root
+    | Some dir -> Path.as_in_build_dir_exn dir
+  in
   let digest = Dune_digest.to_string digest in
   { dir = Path.Build.relative root digest; digest }
 ;;
@@ -70,7 +74,10 @@ let collect_existing ~root ~root_path ~digest =
   in
   let on_file ~dir fname () =
     let file = build_path_of ~dir fname in
-    try if collect_file file ~digest then emitted := true with
+    try
+      if (not (Native_coverage.collect (Path.build file))) && collect_file file ~digest
+      then emitted := true
+    with
     | exn -> Queue.push errors exn
   in
   let on_other ~dir fname _kind () = Queue.push unrecognized (build_path_of ~dir fname) in

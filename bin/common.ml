@@ -637,7 +637,7 @@ module Builder = struct
     ; stop_on_first_error : bool
     ; require_dune_project_file : bool
     ; watch_exclusions : string list
-    ; build_dir : string
+    ; build_dir : string option
     ; root : string option
     ; trace_file : [ `Default | `User_specified of string ] option
     ; allow_builds : bool
@@ -657,6 +657,17 @@ module Builder = struct
   let disable_log_file t = { t with trace_file = None }
   let set_promote t v = { t with promote = Some v }
   let default_target t = t.default_target
+
+  let for_coverage t =
+    (match t.watch with
+     | Yes _ -> User_error.raise [ Pp.text "--coverage is incompatible with watch mode." ]
+     | No -> ());
+    if t.action_runner || t.sandbox_actions
+    then User_error.raise [ Pp.text "--coverage requires local actions." ];
+    if Option.is_none t.build_dir
+    then { t with build_dir = Some "_build-coverage" }
+    else t
+  ;;
 
   (** Cmdliner documentation markup language
       (https://erratique.ch/software/cmdliner/doc/tool_man.html#doclang)
@@ -1039,7 +1050,7 @@ module Builder = struct
     ; stop_on_first_error
     ; require_dune_project_file
     ; watch_exclusions
-    ; build_dir = Option.value ~default:default_build_dir build_dir
+    ; build_dir
     ; root
     ; trace_file =
         (match trace_file with
@@ -1214,7 +1225,8 @@ let init_with_root_and_rpc ~(root : Workspace_root.t) ~rpc_build (builder : Buil
   No_build.set builder.no_build;
   if root.dir <> Filename.current_dir_name then Sys.chdir root.dir;
   Path.set_root (normalize_path (Path.External.cwd ()));
-  Path.Build.set_build_dir (Path.Outside_build_dir.of_string builder.build_dir);
+  let build_dir = Option.value builder.build_dir ~default:default_build_dir in
+  Path.Build.set_build_dir (Path.Outside_build_dir.of_string build_dir);
   let () =
     match builder.trace_file with
     | None -> Log.init No_log_file

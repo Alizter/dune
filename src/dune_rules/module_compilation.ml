@@ -377,6 +377,7 @@ let cm_action
         ~forbid_action_runner:true
         compiler
         [ flags
+        ; Native_probes.flags cm_kind
         ; pp_flags
         ; cmt_args
         ; cms_args
@@ -400,6 +401,7 @@ let cm_action
              location snippets. *)
           Hidden_deps (Dep.Set.of_files (Option.to_list original))
         ]
+  >>= Native_probes.instrument ~ctx ~ocaml ~obj:files.obj
 ;;
 
 let build_cm cctx ~force_write_cmi ~precompiled_cmi ~cm_kind (m : Module.t) =
