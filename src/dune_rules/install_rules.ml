@@ -1294,12 +1294,16 @@ struct
     type ('path, 'target) t = Path.t Install.Entry.Expanded.t list * 'target
 
     let name = "gen-install-file"
-    let version = 2
+    let version = 3
     let runs_process = false
     let can_run_in_action_runner = false
     let bimap (entries, dst) _ g = entries, g dst
     let is_useful_to_memoize = true
-    let encode (_entries, dst) _path target : Sexp.t = List [ target dst ]
+
+    (* The manifest contains paths as spelled on disk. *)
+    let encode (_entries, dst) _path target : Sexp.t =
+      List [ target dst; Atom (Path.to_string Path.build_dir) ]
+    ;;
 
     let make_entry entry path comps =
       Install.Entry.Expanded.set_src entry path

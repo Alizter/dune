@@ -133,8 +133,12 @@ out a corresponding warning.
 Non-Reproducible Rules
 ----------------------
 
-Some build rules are inherently not reproducible because they involve running
-non-deterministic commands that, for example, depend on the current time or
-download files from the Internet. To prevent Dune from caching such rules, mark
-them as non-reproducible by using ``(deps (universe))``. Please see
+The shared cache can reuse results across build directories. An action
+that records its working directory or the value of ``DUNE_PROJECT_ROOT``
+in its output can therefore produce stale paths. Use relative paths where
+possible.
+
+Other rules depend on the current time or download files from the Internet.
+To prevent Dune from caching a non-reproducible rule, mark it with
+``(deps (universe))``. Please see
 :doc:`/concepts/dependency-spec` for more details.

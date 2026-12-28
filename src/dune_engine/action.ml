@@ -126,13 +126,24 @@ let digest =
   let digest_inputs d inputs = repr d Inputs.repr inputs in
   let digest_file_perm d perm = repr d File_perm.repr perm in
   let digest_mode d mode = repr d Diff.Mode.repr mode in
+  (* Before the first chdir, encode build paths relative to the build
+     directory. Keep source paths distinct from identically named targets. *)
+  let reach path ~from =
+    if Path.is_root from
+    then (
+      match path with
+      | Path.In_build_dir p -> Path.Local.to_string (Path.Build.local p)
+      | In_source_tree _ -> "./" ^ Path.to_string path
+      | External _ -> Path.to_string path)
+    else Path.reach path ~from
+  in
   let digest_program d ~dir (program : Prog.t) =
     match program with
-    | Ok p -> string d (Path.reach p ~from:dir)
+    | Ok p -> string d (reach p ~from:dir)
     | Error e -> string d (Filename.to_string e.program)
   in
-  let digest_path d ~dir path = string d (Path.reach path ~from:dir) in
-  let digest_target d ~dir target = string d (Path.reach (Path.build target) ~from:dir) in
+  let digest_path d ~dir path = string d (reach path ~from:dir) in
+  let digest_target d ~dir target = string d (reach (Path.build target) ~from:dir) in
   let digest_ext
         d
         ~dir
@@ -142,8 +153,8 @@ let digest =
       d
       (A.Spec.encode
          A.v
-         (fun p -> Sexp.Atom (Path.reach p ~from:dir))
-         (fun p -> Sexp.Atom (Path.reach (Path.build p) ~from:dir)))
+         (fun p -> Sexp.Atom (reach p ~from:dir))
+         (fun p -> Sexp.Atom (reach (Path.build p) ~from:dir)))
   in
   let rec loop d t ~dir =
     match t with
@@ -210,7 +221,7 @@ let digest =
       let src =
         match Path.Build.parent dst with
         | None -> Path.to_string src
-        | Some from -> Path.reach ~from:(Path.build from) src
+        | Some from -> reach ~from:(Path.build from) src
       in
       string d src;
       digest_target d ~dir dst
