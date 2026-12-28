@@ -3,6 +3,9 @@ open Import
 type t
 
 val is_default : t -> bool
+val coverage : t -> t
+val is_coverage : t -> bool
+val without_coverage : t -> t
 val build_dir : t -> Path.Build.t
 val default : t
 val hash : t -> int

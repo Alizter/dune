@@ -13,6 +13,7 @@ let root () = Path.build (Lazy.force action_trace_root)
 type t =
   { dir : Path.Build.t
   ; digest : string
+  ; coverage : bool
   }
 
 let add_to_env t env =
@@ -22,10 +23,16 @@ let add_to_env t env =
     ~value:(Path.to_absolute_filename (Path.build t.dir))
 ;;
 
-let create digest =
-  let root = Lazy.force action_trace_root in
+let coverage_root =
+  lazy
+    (Temp.temp_in_dir Dir ~dir:(root ()) ~prefix:"coverage" ~suffix:""
+     |> Path.as_in_build_dir_exn)
+;;
+
+let create ~coverage digest =
+  let root = Lazy.force (if coverage then coverage_root else action_trace_root) in
   let digest = Dune_digest.to_string digest in
-  { dir = Path.Build.relative root digest; digest }
+  { dir = Path.Build.relative root digest; digest; coverage }
 ;;
 
 let collect_file file ~digest =
@@ -50,7 +57,7 @@ let collect_file file ~digest =
       loop false)
 ;;
 
-let collect_existing ~root ~root_path ~digest =
+let collect_existing ~root ~root_path ~digest ~coverage =
   let unrecognized = Queue.create () in
   let errors = Queue.create () in
   let emitted = ref false in
@@ -70,7 +77,12 @@ let collect_existing ~root ~root_path ~digest =
   in
   let on_file ~dir fname () =
     let file = build_path_of ~dir fname in
-    try if collect_file file ~digest then emitted := true with
+    try
+      if
+        (not (Native_coverage.collect coverage (Path.build file)))
+        && collect_file file ~digest
+      then emitted := true
+    with
     | exn -> Queue.push errors exn
   in
   let on_other ~dir fname _kind () = Queue.push unrecognized (build_path_of ~dir fname) in
@@ -128,10 +140,19 @@ let collect_existing ~root ~root_path ~digest =
     Fiber.reraise_all errors
 ;;
 
-let collect { dir; digest } =
+let collect { dir; digest; coverage = _ } ~coverage =
   let* () = Fiber.return () in
   let root_path = Path.build dir in
   match Path.Untracked.lstat root_path with
   | Error (Unix.ENOENT, _, _) -> Fiber.return ()
-  | Ok _ | Error _ -> collect_existing ~root:dir ~root_path ~digest
+  | Ok _ | Error _ -> collect_existing ~root:dir ~root_path ~digest ~coverage
+;;
+
+let run t f =
+  let coverage = if t.coverage then Some (Native_coverage.create ()) else None in
+  let+ result = Fiber.finalize f ~finally:(fun () -> collect t ~coverage) in
+  ( result
+  , match coverage with
+    | None -> []
+    | Some data -> Native_coverage.finish data )
 ;;

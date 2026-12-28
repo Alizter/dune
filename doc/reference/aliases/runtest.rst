@@ -13,4 +13,7 @@ command-line behavior: it accepts test path arguments and selects a build
 context for source paths. See :ref:`writing-and-running-tests-running-tests`
 for details.
 
+Build ``@coverage`` to run the selected tests with native line coverage and
+generate HTML and LCOV reports. See :doc:`/instrumentation` for details.
+
 .. seealso:: :doc:`/tests`

@@ -37,10 +37,15 @@ val execute_action_stdout : Rule.Anonymous_action.t -> string Memo.t
 type rule_execution_result =
   { facts : Dep.Fact.t Dep.Map.t
   ; targets : Digest.t Targets.Produced.t
+  ; coverage : Dune_cache.Action_result.coverage
   }
 
 val execute_rule : Rule.t -> rule_execution_result Memo.t
 val dep_on_alias_definition : Rules.Dir_rules.Alias_spec.item -> unit Action_builder.t
+
+(** Build an alias and collect the coverage of its actions and immediate
+    outputs, following nested aliases but excluding build prerequisites. *)
+val alias_coverage : Alias.t -> Dune_cache.Action_result.coverage list Memo.t
 
 (** {2 Running the build system} *)
 

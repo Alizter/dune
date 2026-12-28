@@ -585,7 +585,12 @@ let expand_pform_var t ~source (var : Pform.Var.t) : value =
   | Workspace_root ->
     [ Value.Dir (Path.build (Context.build_dir context)) ] |> Memo.return |> static
   | Context_name ->
-    Context.name context |> Context_name.to_string |> string |> Memo.return |> static
+    Context.name context
+    |> Context_name.without_coverage
+    |> Context_name.to_string
+    |> string
+    |> Memo.return
+    |> static
   | Ocaml ->
     static
     @@ let+ ocaml = ocaml in

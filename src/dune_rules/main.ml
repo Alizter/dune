@@ -49,6 +49,13 @@ let execution_parameters ~sandbox_actions =
         match Install.Context.analyze_path context source with
         | Normal (_, source) ->
           let+ dir = Source_tree.nearest_dir source in
+          (* Only workspace actions are measured. In particular, package builds
+             in the private context retain their normal cache keys. *)
+          let ep =
+            if Context_name.is_coverage context
+            then Execution_parameters.set_collect_coverage true ep
+            else ep
+          in
           Dune_project.update_execution_parameters (Source_tree.Dir.project dir) ep
         | Install _ | Invalid -> Memo.return ep)
     | Regular Root | Anonymous_action Root | Invalid _ -> Memo.return ep

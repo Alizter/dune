@@ -67,6 +67,11 @@ val record : 'a -> Dep.Set.t -> facts:Dep.Facts.t Memo.t -> 'a t
     until the action's dependencies need to be determined. *)
 val record_success : unit Memo.t -> unit t
 
+(** Keep all dependencies of the argument and expose their facts when
+    building. During rule inspection the dependencies are recorded without
+    building them and the result is [None]. *)
+val facts : unit t -> Dep.Facts.t option t
+
 (** {1 Evaluation} *)
 
 (** Evaluate a [t] and collect the set of its dependencies. This avoids doing the build

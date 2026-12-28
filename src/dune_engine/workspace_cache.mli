@@ -76,6 +76,7 @@ module Rule_cache : sig
       { rule_digest : Digest.t
       ; dynamic_deps_stages : (Dep.Set.t * Digest.t) list
       ; targets_digest : Digest.t
+      ; coverage : Dune_cache.Action_result.coverage
       }
   end
 

@@ -55,20 +55,12 @@ module Artifacts : sig
            storing artifacts in the cache. We keep the order to avoid confusion
            even though sorting the entries is tempting. *)
         entries : Metadata_entry.t list
+      ; coverage : Action_result.coverage
       }
 
     val repr : t Repr.t
     val load : Path.t -> t Restore_result.t
-
-    val store
-      :  Metadata_entry.t list
-      -> mode:Mode.t
-      -> rule_digest:Dune_digest.t
-      -> Store_result.t
+    val restore : rule_digest:Dune_digest.t -> t Restore_result.t
+    val store : t -> mode:Mode.t -> rule_digest:Dune_digest.t -> Store_result.t
   end
-
-  (** List entries of a metadata file produced by a rule with a given digest.
-      The list of entries is restored only in memory, i.e. no new files will be
-      created. *)
-  val list : rule_digest:Dune_digest.t -> Metadata_entry.t list Restore_result.t
 end

@@ -485,12 +485,13 @@ module Automatic_subdir = struct
   ;;
 
   let subdirs components =
+    let names = Filename.Set.add (Filename.Set.of_keys map) Filename.dune_dir_basename in
     match List.last components with
-    | None -> Filename.Set.of_keys map
+    | None -> names
     | Some comp ->
-      if Filename.Map.mem map (Filename.of_string_exn comp)
+      if Filename.Set.mem names (Filename.of_string_exn comp)
       then Filename.Set.empty
-      else Filename.Set.of_keys map
+      else names
   ;;
 
   let gen_rules ~sctx ~dir kind =
@@ -524,7 +525,7 @@ let gen_rules_standalone_or_root sctx ~dir ~source_dir =
     | Group_part _ -> assert false
     | Standalone_or_root standalone_or_root -> standalone_or_root
   in
-  let* () = Memo.Lazy.force Configurator_rules.force_files in
+  let* () = Configurator_rules.force_files (Super_context.context sctx) in
   let* rules' =
     Rules.collect_unit (fun () ->
       let* dir_contents = Dir_contents.Standalone_or_root.root standalone_or_root in
@@ -681,8 +682,22 @@ let gen_rules ctx sctx ~dir components : Gen_rules.t Memo.t =
       (fun () ->
          let* sctx = sctx in
          Pp_spec_rules.gen_rules sctx rest)
-  | [ ".dune" ] ->
-    has_rules ~dir Subdir_set.empty (fun () -> Configurator_rules.gen_rules ctx)
+  | _ when Filename.equal (Path.Build.basename dir) Filename.dune_dir_basename ->
+    let* config =
+      match components with
+      | [ _ ] ->
+        has_rules ~dir Subdir_set.empty (fun () ->
+          let* () = Configurator_rules.gen_rules ctx in
+          Native_probes.gen_rules ~ctx ~dir)
+      | _ -> Memo.return Gen_rules.no_rules
+    in
+    if Context_name.is_coverage ctx
+    then Memo.return config
+    else
+      let+ parent = Source_tree.find_dir (Path.Source.parent_exn src_dir) in
+      (match parent with
+       | None -> config
+       | Some _ -> Gen_rules.combine config (Native_probes.report ~ctx ~dir))
   | parameterised_dir :: rest
     when String.equal parameterised_dir Dune_lang.Oxcaml.parameterised_dir ->
     let* sctx = sctx in
@@ -763,7 +778,7 @@ let private_context ~dir components _ctx =
     in
     Gen_rules.combine layout_roots (Gen_rules.combine lock_rules pkg_rules)
   | `Root ->
-    let+ contexts = Per_context.list () in
+    let+ contexts = Per_context.all_names () in
     let build_dir_only_sub_dirs =
       Gen_rules.Build_only_sub_dirs.singleton
         ~dir
@@ -779,11 +794,8 @@ let gen_rules ctx ~dir components =
     | [] ->
       let+ build_dir_only_sub_dirs =
         let+ context_dirs =
-          let+ workspace = Workspace.workspace () in
-          Workspace.build_contexts workspace
-          |> List.map ~f:(fun (ctx : Build_context.t) ->
-            Context_name.to_filename ctx.name)
-          |> Subdir_set.of_list
+          let+ contexts = Per_context.all_names () in
+          List.map contexts ~f:Context_name.to_filename |> Subdir_set.of_list
         in
         Gen_rules.Build_only_sub_dirs.singleton ~dir context_dirs
       in

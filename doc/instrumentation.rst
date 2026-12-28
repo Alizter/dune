@@ -17,12 +17,54 @@ environment variable. In addition to providing an easy way to toggle
 instrumentation of your code, this setup avoids creating a hard dependency on
 the precise instrumentation backend in your project.
 
+Native line coverage (experimental)
+===================================
+
+Run the tests in a directory and its subdirectories with native line
+coverage by building the experimental ``@coverage`` alias. No instrumentation
+stanza, extra PPX or lockfile edit is needed.
+
+.. code:: console
+
+   $ dune build @coverage
+   $ dune build @test/integration/coverage
+   $ dune build -w @coverage
+
+For the first command, open ``_build/default/.dune/coverage/index.html`` in a
+browser or use ``_build/default/.dune/coverage/lcov.info`` with an LCOV viewer.
+The second command puts both reports in
+``_build/default/test/integration/.dune/coverage/``. The paths follow your build
+directory and context. Each request produces one combined report per
+selected context. If the selected tree already defines a ``coverage`` alias,
+Dune runs that alias instead.
+
+Dune selects the same tests as the recursive ``@runtest`` alias, including
+Cram and inline tests. It builds instrumented workspace code separately,
+using the selected compiler and sharing locked dependencies with the
+ordinary build. You can request ``@runtest`` and ``@coverage`` together.
+Dune caches each test's coverage with its other outputs, so an unchanged
+build can regenerate a deleted report without relinking or rerunning tests.
+In watch mode, changing a test input replaces that test's previous hits
+and keeps the results of unchanged tests.
+
+The report counts each mapped source line once. A line counts as covered
+if any selected test process reached it. Programs started by a test
+contribute to the report. Running a generator to prepare the test does
+not. The denominator includes workspace sources with native debug
+locations in launched executables. It excludes never-launched programs,
+separately built locked packages, bytecode and foreign code.
+
+This backend requires Linux x86-64 and an OCaml native compiler configured
+with GNU as and GNU ld. Instrumentation can affect timing and memory
+layout. A failed test fails the build and may leave a previous report in
+place. Only use the reports after a successful build.
+
 Specifying What to Instrument
 =============================
 
 .. versionadded:: 2.7
 
-Dune instruments code only when its stanza requests an active backend. Add
+For PPX instrumentation, the stanza must request an active backend. Add
 an ``instrumentation`` field to a ``library``, ``library_parameter``,
 ``executable``, ``executables``, ``test``, ``tests``, or ``melange.emit``
 stanza:

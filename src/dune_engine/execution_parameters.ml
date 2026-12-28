@@ -43,6 +43,7 @@ type t =
   ; action_project_root : Path.Source.t option
   ; sandbox_actions : bool
   ; use_sandbox_policy : bool
+  ; collect_coverage : bool
   }
 
 let equal
@@ -55,6 +56,7 @@ let equal
       ; action_project_root
       ; sandbox_actions
       ; use_sandbox_policy
+      ; collect_coverage
       }
       t
   =
@@ -69,6 +71,7 @@ let equal
   && Option.equal Path.Source.equal action_project_root t.action_project_root
   && Bool.equal sandbox_actions t.sandbox_actions
   && Bool.equal use_sandbox_policy t.use_sandbox_policy
+  && Bool.equal collect_coverage t.collect_coverage
 ;;
 
 let bool_to_int b = if b then 1 else 0
@@ -83,6 +86,7 @@ let digest
       ; action_project_root
       ; sandbox_actions
       ; use_sandbox_policy
+      ; collect_coverage
       }
   =
   let d = Digest.Manual.create () in
@@ -98,6 +102,7 @@ let digest
     lor (bool_to_int root_is_set lsl 5)
     lor (bool_to_int sandbox_actions lsl 6)
     lor (bool_to_int use_sandbox_policy lsl 7)
+    lor (bool_to_int collect_coverage lsl 8)
   in
   Digest.Manual.int d flags;
   Digest.Manual.int d action_stdout_limit;
@@ -134,6 +139,7 @@ let repr =
         Repr.(option Path.Source.repr)
         ~get:(fun t -> t.action_project_root)
     ; Repr.field "sandbox_actions" Repr.bool ~get:(fun t -> t.sandbox_actions)
+    ; Repr.field "collect_coverage" Repr.bool ~get:(fun t -> t.collect_coverage)
     ; Repr.field "use_sandbox_policy" Repr.bool ~get:(fun t -> t.use_sandbox_policy)
     ]
 ;;
@@ -147,6 +153,7 @@ let builtin_default =
   ; workspace_root_to_build_path_prefix_map = Set "/workspace_root"
   ; action_project_root = None
   ; sandbox_actions = false
+  ; collect_coverage = false
   ; use_sandbox_policy = false
   }
 ;;
@@ -161,6 +168,7 @@ let set_workspace_root_to_build_path_prefix_map x t =
 
 let set_action_project_root x t = { t with action_project_root = x }
 let set_sandbox_actions x t = { t with sandbox_actions = x }
+let set_collect_coverage x t = { t with collect_coverage = x }
 let set_use_sandbox_policy x t = { t with use_sandbox_policy = x }
 let expand_aliases_in_sandbox t = t.expand_aliases_in_sandbox
 let workspace_root_to_build_path_prefix_map t = t.workspace_root_to_build_path_prefix_map
@@ -169,4 +177,5 @@ let action_stderr_on_success t = t.action_stderr_on_success
 let action_stdout_limit t = t.action_stdout_limit
 let action_stderr_limit t = t.action_stderr_limit
 let action_project_root t = t.action_project_root
+let collect_coverage t = t.collect_coverage
 let use_sandbox_policy t = t.use_sandbox_policy

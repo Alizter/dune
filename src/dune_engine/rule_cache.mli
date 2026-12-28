@@ -5,7 +5,7 @@
     - Build artifacts currently available in the build directory.
 
     - The rule records in the workspace cache [_build/.db], which map rule
-      digests to their target digests.
+      digests to their target digests and any coverage produced by the action.
 
     These records make it possible to decide if the build directory contains up
     to date results for a given rule. *)
@@ -20,7 +20,7 @@ val lookup
   -> targets:Targets.Validated.t
   -> env:Env.t
   -> build_deps:(Dep.Set.t -> Dep.Facts.t Memo.t)
-  -> Digest.t Targets.Produced.t option Fiber.t
+  -> Dune_cache.Action_result.t option Fiber.t
 
 (** Add a new record to the rule database. *)
 val store
@@ -29,6 +29,7 @@ val store
   -> rule_digest:Digest.t
   -> dynamic_deps_stages:(Dep.Set.t * Digest.t) list
   -> targets_digest:Digest.t
+  -> coverage:Dune_cache.Action_result.coverage
   -> unit
 
 val remove : Targets.Validated.t -> unit

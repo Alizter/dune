@@ -53,6 +53,9 @@ module Package_universe = struct
     | Dependencies of Context_name.t
     | Tool of Dune_pkg.Tool_name.t
 
+  (* Instrumenting workspace code leaves its locked packages unchanged. *)
+  let dependencies context = Dependencies (Context_name.without_coverage context)
+
   let equal a b =
     match a, b with
     | Dependencies a, Dependencies b -> Context_name.equal a b
@@ -2138,15 +2141,16 @@ let pkg_alias_disabled =
 
 let setup_pkg_install_alias =
   let build_packages_of_context ctx_name =
+    let universe = Package_universe.dependencies ctx_name in
     (* Fetching the package target implies that we will also fetch the extra
        sources. *)
     let open Action_builder.O in
     let* paths =
       Action_builder.of_memo
         (let open Memo.O in
-         let+ db = DB.get (Dependencies ctx_name) in
+         let+ db = DB.get universe in
          Package.Name.Map.to_list_map db.pkg_table ~f:(fun package _ ->
-           Paths.make (Dependencies ctx_name) package |> Paths.target_dir |> Path.build))
+           Paths.make universe package |> Paths.target_dir |> Path.build))
     in
     Action_builder.paths paths
   in
@@ -2190,6 +2194,7 @@ let setup_rules ~components ~dir ctx =
      the value of [Pkg_dev_tool.install_path_base_dir_name]. *)
   assert (String.equal Pkg_dev_tool.install_path_base_dir_name ".dev-tool");
   match Context_name.is_default ctx, components with
+  | _ when Context_name.is_coverage ctx -> Memo.return Gen_rules.no_rules
   | true, [ ".dev-tool"; name ] ->
     let* names = Lock_dir.tool_names () in
     let tool_name =
@@ -2207,7 +2212,7 @@ let setup_rules ~components ~dir ctx =
     (match lock_dir_active with
      | false -> Memo.return @@ Gen_rules.make (Memo.return Rules.empty)
      | true ->
-       let package_universe = Package_universe.Dependencies ctx in
+       let package_universe = Package_universe.dependencies ctx in
        let* db = DB.get package_universe in
        setup_package_rules db ~package_universe (Package.Name.Map.keys db.pkg_table))
   | _, ".pkg" :: _ :: _ ->
@@ -2227,7 +2232,7 @@ let setup_rules ~components ~dir ctx =
 ;;
 
 let resolve_pkg_dep context (loc, package_name) =
-  let package_universe = Package_universe.Dependencies context in
+  let package_universe = Package_universe.dependencies context in
   let* db = DB.get package_universe in
   Resolve.resolve db loc package_name package_universe
 ;;
@@ -2274,7 +2279,7 @@ let all_deps universe =
   >>| Pkg.top_closure
 ;;
 
-let all_project_deps context = all_deps (Dependencies context)
+let all_project_deps context = all_deps (Package_universe.dependencies context)
 
 let project_deps ~(packages : Package.Name.Selection.t) context =
   let+ all_project_deps = all_project_deps context in
@@ -2344,7 +2349,7 @@ let ocamlpath universe =
     | Jobs jobs -> Path.of_filename_relative_to_initial_cwd (Int.to_string jobs))
 ;;
 
-let project_ocamlpath context = ocamlpath (Dependencies context)
+let project_ocamlpath context = ocamlpath (Package_universe.dependencies context)
 let dev_tool_ocamlpath dev_tool = ocamlpath (Tool (Dune_pkg.Dev_tool.tool_name dev_tool))
 let lock_dir_active = Lock_dir.lock_dir_active
 let lock_dir_path = Lock_dir.get_path

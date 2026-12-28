@@ -186,6 +186,11 @@ let link_exe
   let dir = Compilation_context.dir cctx in
   let mode = Link_mode.mode linkage_mode in
   let exe = exe_path_from_name cctx ~name ~linkage in
+  let coverage =
+    Context_name.is_coverage (Context.name ctx)
+    && Linkage.is_native linkage
+    && Filename.Extension.equal linkage.ext Filename.Extension.exe
+  in
   let action_with_targets =
     let ocaml_flags = Ocaml_flags.get (Compilation_context.flags cctx) (Ocaml mode) in
     let prefix =
@@ -239,6 +244,7 @@ let link_exe
           ; Dyn
               (let top_sorted_cms = Cm_files.top_sorted_cms cm_files ~mode in
                Action_builder.map top_sorted_cms ~f:(fun x -> Command.Args.Deps x))
+          ; (if coverage then Native_probes.link_flags ctx else Command.Args.empty)
           ; Dyn link_args
           ]
   in

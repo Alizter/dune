@@ -174,6 +174,7 @@ let with_locks ~cancellation ~f locks =
 type rule_execution_result =
   { facts : Dep.Fact.t Dep.Map.t
   ; targets : Digest.t Targets.Produced.t
+  ; coverage : Dune_cache.Action_result.coverage
   }
 
 let remove_target_file path =
@@ -423,6 +424,7 @@ let compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_paramet
       execution_parameters
       |> Execution_parameters.set_sandbox_actions false
       |> Execution_parameters.set_use_sandbox_policy false
+      |> Execution_parameters.set_collect_coverage false
   in
   let d = Digest.Manual.create () in
   try
@@ -458,6 +460,7 @@ let report_evaluated_rule_exn () =
 module Exec_result = struct
   type t =
     { produced_targets : unit Targets.Produced.t
+    ; coverage : Dune_cache.Action_result.coverage
     ; dynamic_deps_stages : (Dep.Set.t * Digest.t) list
     }
 end
@@ -654,7 +657,13 @@ and execute_action_for_rule
   let execute_action sandbox =
     let runs_process = Action.runs_process action in
     let action_trace =
-      if runs_process then Some (Action_trace.create rule_digest) else None
+      if runs_process
+      then
+        Some
+          (Action_trace.create
+             ~coverage:(Execution_parameters.collect_coverage execution_parameters)
+             rule_digest)
+      else None
     in
     let sandbox_root = Sandbox.root sandbox in
     let is_sandboxed = Option.is_some sandbox_root in
@@ -691,7 +700,7 @@ and execute_action_for_rule
     let root = Path.build (Sandbox.map_path sandbox root) in
     let execute () =
       let dynamic_deps_stages = ref [] in
-      let* () =
+      let* coverage =
         let input =
           let env =
             match action_trace with
@@ -725,11 +734,14 @@ and execute_action_for_rule
           dynamic_deps_stages := (deps, digest) :: !dynamic_deps_stages
         in
         match action_trace with
-        | None -> Action_exec.exec input ~build_deps
+        | None ->
+          let+ () = Action_exec.exec input ~build_deps in
+          []
         | Some action_trace ->
-          Fiber.finalize
-            (fun () -> Action_exec.exec input ~build_deps)
-            ~finally:(fun () -> Action_trace.collect action_trace)
+          let+ (), coverage =
+            Action_trace.run action_trace (fun () -> Action_exec.exec input ~build_deps)
+          in
+          coverage
       in
       let+ () =
         (* The stamp file for anonymous actions is always created outside
@@ -744,6 +756,7 @@ and execute_action_for_rule
       match Targets.Produced.of_validated targets with
       | Ok produced_targets ->
         { Exec_result.produced_targets
+        ; coverage
         ; dynamic_deps_stages = List.rev !dynamic_deps_stages
         }
       | Error error -> User_error.raise ~loc (Targets.Produced.Error.message error)
@@ -898,11 +911,11 @@ and execute_rule_action
     let rule_digest =
       compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters
     in
-    let* (produced_targets : Digest.t Targets.Produced.t) =
+    let* { Dune_cache.Action_result.produced_targets; coverage } =
       (* Step I. Check if the workspace-local cache is up to date. *)
       Rule_cache.lookup ~always_rerun ~rule_digest ~targets ~env:props.env ~build_deps
       >>= function
-      | Some produced_targets -> Fiber.return produced_targets
+      | Some result -> Fiber.return result
       | None ->
         let can_go_in_shared_cache =
           props.can_go_in_shared_cache
@@ -932,11 +945,11 @@ and execute_rule_action
           in
           Targets.Validated.iter targets ~file:remove_file ~dir:Rule_cache.delete_subtree
         in
-        let* produced_targets, dynamic_deps_stages =
+        let* (result : Dune_cache.Action_result.t), dynamic_deps_stages =
           (* Step III. Try to restore artifacts from the shared cache. *)
           Dune_cache.Shared.lookup ~can_go_in_shared_cache ~rule_digest ~targets
           >>= function
-          | Some produced_targets ->
+          | Some result ->
             (* Rules with dynamic deps can't be stored to the shared cache
                (see the [Action.is_dynamic] check above), so we know this is
                not a dynamic action, so returning an empty list is correct.
@@ -944,7 +957,7 @@ and execute_rule_action
                is precisely the reason why we don't store dynamic actions in
                the shared cache. *)
             let dynamic_deps_stages = [] in
-            Fiber.return (produced_targets, dynamic_deps_stages)
+            Fiber.return (result, dynamic_deps_stages)
           | None ->
             (* Step IV. Execute the build action. *)
             let* job_slots =
@@ -971,37 +984,45 @@ and execute_rule_action
                 ~can_go_in_shared_cache
                 ~loc
                 ~rule_digest
+                ~coverage:exec_result.coverage
                 ~produced_targets:exec_result.produced_targets
             in
-            Fiber.return (produced_targets, exec_result.dynamic_deps_stages)
+            Fiber.return
+              ( { Dune_cache.Action_result.produced_targets
+                ; coverage = exec_result.coverage
+                }
+              , exec_result.dynamic_deps_stages )
         in
         (* For file-only rules the target names are already in [rule_digest].
            Paths inside directory targets are only known after execution. *)
         Rule_cache.store
-          ~targets:produced_targets
+          ~coverage:result.coverage
+          ~targets:result.produced_targets
           ~head_target:(Targets.Validated.head targets)
           ~rule_digest
           ~dynamic_deps_stages
-          ~targets_digest:(Targets.Produced.digest produced_targets);
-        Fiber.return produced_targets
+          ~targets_digest:(Targets.Produced.digest result.produced_targets);
+        Fiber.return result
     in
     let+ () =
       match mode, !Clflags.promote with
       | (Rule.Mode.Standard | Fallback | Ignore_source_files), _ | Promote _, Some Never
         -> Fiber.return ()
+      | Promote _, _ when Execution_parameters.collect_coverage execution_parameters ->
+        (* An instrumented variant must never replace a promoted workspace artifact. *)
+        Fiber.return ()
       | Promote promote, (Some Automatically | None) ->
         Target_promotion.promote
           ~targets:produced_targets
           ~promote
           ~promote_source:config.promote_source
     in
-    produced_targets)
-  (* jeremidimino: We need to include the dependencies discovered while
-     running the action here. Otherwise, package dependencies are broken in
-     the presence of dynamic actions. *)
-  >>| fun produced_targets -> { facts; targets = produced_targets }
+    (* jeremidimino: We need to include the dependencies discovered while
+       running the action here. Otherwise, package dependencies are broken in
+       the presence of dynamic actions. *)
+    { facts; targets = produced_targets; coverage })
 
-(* Returns the action's stdout or the empty string if [capture_stdout = false]. *)
+(* Only actions with [capture_stdout] return nonempty stdout. *)
 and execute_anonymous_action_impl
       { Anonymous_action.action; dir; loc; deps; capture_stdout; digest }
   =
@@ -1015,7 +1036,7 @@ and execute_anonymous_action_impl
   let loc = if Loc.is_none loc then Rule.Info.loc Internal ~dir:targets.root else loc in
   let* execution_parameters = execution_parameters ~dir:targets.root in
   let* facts = build_deps deps in
-  let+ { facts = _; targets = _ } =
+  let+ { facts = _; targets = _; coverage } =
     execute_rule_action
       ~rule_kind:(Anonymous_action { capture_stdout; stamp_file = target })
       ~targets
@@ -1025,7 +1046,7 @@ and execute_anonymous_action_impl
       ~facts
       ~execution_parameters
   in
-  if capture_stdout then Io.read_file_exn (Path.build target) else ""
+  (if capture_stdout then Io.read_file_exn (Path.build target) else ""), coverage
 
 and execute_anonymous_action { Rule.Anonymous_action.action; dir; loc } ~capture_stdout =
   let* action, deps =
@@ -1091,7 +1112,7 @@ and build_file_impl path =
     let+ digest = Source_file_copy.build ~src ~dst:path in
     digest, File_target
   | Rule rule ->
-    let* { facts = _; targets } =
+    let* { facts = _; targets; coverage = _ } =
       Memo.push_stack_frame
         (fun () -> execute_rule rule)
         ~human_readable_description:(fun () ->
@@ -1159,8 +1180,7 @@ and current_rule_loc () =
 and dep_on_anonymous_action anon =
   Action_builder.record_success
     (Memo.of_thunk (fun () ->
-       let+ (_ : string) = execute_anonymous_action anon ~capture_stdout:false in
-       ()))
+       execute_anonymous_action anon ~capture_stdout:false >>| ignore))
 
 and dep_on_alias_definition (definition : Rules.Dir_rules.Alias_spec.item) =
   match definition with
@@ -1237,7 +1257,10 @@ and execute_anonymous_action_memo =
        "execute-action"
        ~input:(module Anonymous_action)
        ~initial_store_size:2048
-       ~cutoff:String.equal
+       ~cutoff:
+         (Tuple.T2.equal
+            String.equal
+            (List.equal (Tuple.T2.equal String.equal String.equal)))
        ~on_event:State.on_rule_event
        execute_anonymous_action_impl)
 
@@ -1277,8 +1300,66 @@ and execute_rule_memo =
        execute_rule_impl)
 ;;
 
-let execute_action_stdout anon = execute_anonymous_action anon ~capture_stdout:true
+let execute_action_stdout anon =
+  execute_anonymous_action anon ~capture_stdout:true >>| fst
+;;
+
 let () = Load_rules.set_current_rule_loc current_rule_loc
+
+(* Follow aliases and their immediate outputs, stopping at the actions that
+   produce them. Generators and other prerequisites don't measure tests.
+   Depend on the action results directly: their coverage can change even
+   when the normal output digests and anonymous stamps stay the same. *)
+let alias_coverage =
+  let file path =
+    let* rule = Load_rules.get_rule path in
+    match rule with
+    | None -> Memo.return None
+    | Some rule ->
+      let+ { coverage; _ } = execute_rule rule in
+      Option.some_if (not (List.is_empty coverage)) coverage
+  in
+  Memo.create
+    "alias-coverage"
+    ~input:(module Alias)
+    (fun root ->
+       let visited = Table.create (module Alias) 16 in
+       let rec visit alias =
+         match Table.add visited alias () with
+         | Error _ -> Memo.return []
+         | Ok () ->
+           let+ outputs =
+             Load_rules.get_alias_definition alias
+             >>= Memo.parallel_map ~f:(fun (loc, definition) ->
+               Memo.push_stack_frame
+                 ~human_readable_description:(fun () -> Alias.describe alias ~loc)
+                 (fun () -> collect definition))
+           in
+           List.concat outputs
+       and collect (definition : Rules.Dir_rules.Alias_spec.item) =
+         match definition with
+         | Action anon ->
+           let+ _, coverage = execute_anonymous_action anon ~capture_stdout:false in
+           if List.is_empty coverage then [] else [ coverage ]
+         | Deps deps ->
+           let* (), facts = Action_builder.evaluate_and_collect_facts deps in
+           let aliases =
+             Dep.Map.to_list_filter_map facts ~f:(fun dep _ ->
+               match dep with
+               | Alias a -> Some a
+               | _ -> None)
+           in
+           let paths =
+             Dep.Facts.paths facts ~expand_aliases:false
+             |> Path.Set.to_list_filter_map ~f:Path.as_in_build_dir
+           in
+           let+ direct = Memo.List.filter_map paths ~f:file
+           and+ nested = Memo.List.concat_map aliases ~f:visit in
+           direct @ nested
+       in
+       visit root)
+  |> Memo.exec
+;;
 
 (* Here we are doing a O(log |S|) lookup in a set S of files in the build
    directory [dir]. We could memoize these lookups, but it doesn't seem to be

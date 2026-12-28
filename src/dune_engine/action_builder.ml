@@ -67,6 +67,7 @@ module T = struct
         }
         -> 'a t
     | Record_success : unit Memo.t -> unit t
+    | Facts : unit t -> Dep.Facts.t option t
     | Memoize : 'a memoized -> 'a t
     | Goal : 'a t -> 'a t
     | Exec_memo : ('i, 'o) memo * 'i -> 'o t
@@ -107,6 +108,7 @@ module T = struct
   let of_memo memo = Of_memo memo
   let record res deps ~facts = Record { res; deps; facts }
   let record_success memo = Record_success memo
+  let facts t = Facts t
   let exec_memo m i = Exec_memo (m, i)
   let goal t = Goal t
 
@@ -252,6 +254,15 @@ let rec eval : type a m. a t -> m eval_mode -> (a * m) Memo.t =
        let open Memo.O in
        let+ facts = facts in
        res, facts)
+  | Facts t ->
+    let open Memo.O in
+    (match mode with
+     | Lazy ->
+       let+ (), deps = eval t Lazy in
+       None, deps
+     | Eager ->
+       let+ (), facts = eval t Eager in
+       Some facts, facts)
   | Record_success memo ->
     (match mode with
      | Lazy -> Memo.return ((), Dep.Set.empty)

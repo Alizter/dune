@@ -23,10 +23,16 @@ let all =
       in
       (native, `Native context) :: targets)
   in
-  Context_name.Map.of_list_exn contexts
+  Context_name.Map.of_list_exn
+    (List.concat_map contexts ~f:(fun (name, ctx) ->
+       [ name, ctx; Context_name.coverage name, ctx ]))
 ;;
 
-let list () = Memo.Lazy.force all >>| Context_name.Map.keys
+let all_names () = Memo.Lazy.force all >>| Context_name.Map.keys
+
+let list () =
+  all_names () >>| List.filter ~f:(fun name -> not (Context_name.is_coverage name))
+;;
 
 let create_db ?cutoff ~name f =
   let cutoff = Option.map cutoff ~f:(fun equal -> Context_name.Map.equal ~equal) in

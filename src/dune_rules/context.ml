@@ -738,12 +738,39 @@ module DB = struct
 
   let get =
     let memo =
-      Memo.create
+      Memo.create_rec
         "context-db-get"
         ~input:(module Context_name)
-        (fun name ->
-           let+ contexts = all () in
-           List.find_exn contexts ~f:(fun c -> Context_name.equal name c.builder.name))
+        (fun get name ->
+           if Context_name.is_coverage name
+           then
+             (* Share the compiler, findlib, and locked packages with the
+                original context. Only workspace outputs get a new root. *)
+             let+ context = get (Context_name.without_coverage name) in
+             let build_dir = Context_name.build_dir name in
+             let inside env =
+               Env.add
+                 env
+                 ~var:Execution_env.Inside_dune.var
+                 ~value:(Execution_env.Inside_dune.value (In_context build_dir))
+             in
+             let for_host =
+               Option.map context.builder.for_host ~f:(fun (host, _) ->
+                 let host = Context_name.coverage host in
+                 host, get host)
+             in
+             let env = context.builder.env >>| inside in
+             { context with
+               builder = { context.builder with name; merlin = false; for_host; env }
+             ; build_dir
+             ; build_context = Build_context.create ~name
+             ; installed_env =
+                 Memo.lazy_ ~name:"coverage-installed-env" (fun () ->
+                   installed_env context >>| inside)
+             }
+           else
+             let+ contexts = all () in
+             List.find_exn contexts ~f:(fun c -> Context_name.equal name c.builder.name))
     in
     Memo.exec memo
   ;;

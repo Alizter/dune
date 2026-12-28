@@ -43,6 +43,15 @@
  (setup_scripts ../instrumentation/setup.sh))
 
 (cram
+ (applies_to native-coverage.t)
+ (enabled_if
+  (and
+   (= %{system} linux)
+   (= %{architecture} amd64)
+   (= "%{ocaml-config:asm}" as)
+   %{bin-available:ocamlopt})))
+
+(cram
  (applies_to rev-store-lock-linux.t)
  (enabled_if
   (= %{system} linux))

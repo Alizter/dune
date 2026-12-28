@@ -1,3 +1,4 @@
+module Action_result = Action_result
 module Hit_or_miss = Hit_or_miss
 module Config = Config
 module Trimmer = Trimmer
