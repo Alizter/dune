@@ -16,22 +16,24 @@ built by a nested Dune invocation from the lock directory.
   $ mkdir src
   $ echo '(test (name main) (modes native) (libraries foo))' > src/dune
   $ echo 'let () = print_endline Foo.message' > src/main.ml
-  $ dune runtest --build-dir=_build-coverage
+  $ dune runtest
   From the locked library
 
 Enabling coverage in the same build directory reuses the locked package.
 
-  $ DUNE_TRACE=cache dune runtest --coverage
+  $ DUNE_TRACE=cache dune build @coverage
   From the locked library
-  $ dune trace cat --trace-file _build-coverage/trace.csexp \
+  $ dune trace cat --trace-file _build/trace.csexp \
   >   | jq_dune -s '[ cacheMissesMatching("/[.]pkg/") ] | length'
   0
 
+  $ test ! -e _build/_private/.coverage-default/.pkg
+
 The report contains only the workspace source.
 
-  $ grep '^SF:' _build-coverage/lcov.info
+  $ grep '^SF:' _build/default/.dune/coverage/lcov.info
   SF:src/main.ml
-  $ grep '^DA:' _build-coverage/lcov.info
+  $ grep '^DA:' _build/default/.dune/coverage/lcov.info
   DA:1,1
 
 The workspace compiler may itself come from the lock directory. Make its
@@ -52,14 +54,14 @@ ocamlopt identify itself when compiling with the coverage flags.
   $ make_named_package_project main 3.26 ocaml-base-compiler
   $ echo '(test (name test) (modes native))' > dune
   $ echo 'let () = print_endline "ok"' >test.ml
-  $ dune runtest --coverage --sandbox=copy
+  $ dune build @coverage --sandbox=copy
   locked ocamlopt
   ok
-  $ grep '^SF:' _build-coverage/lcov.info
+  $ grep '^SF:' _build/default/.dune/coverage/lcov.info
   SF:test.ml
 
 The warm run reuses the compiler, the linked test and its coverage.
 
-  $ mv _build-coverage/lcov.info saved.info
-  $ dune runtest --coverage --sandbox=copy
-  $ cmp saved.info _build-coverage/lcov.info
+  $ mv _build/default/.dune/coverage/lcov.info saved.info
+  $ dune build @coverage --sandbox=copy
+  $ cmp saved.info _build/default/.dune/coverage/lcov.info
