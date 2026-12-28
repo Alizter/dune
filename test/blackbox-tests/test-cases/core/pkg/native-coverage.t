@@ -16,8 +16,16 @@ built by a nested Dune invocation from the lock directory.
   $ mkdir src
   $ echo '(test (name main) (modes native) (libraries foo))' > src/dune
   $ echo 'let () = print_endline Foo.message' > src/main.ml
-  $ dune runtest --coverage
+  $ dune runtest --build-dir=_build-coverage
   From the locked library
+
+Enabling coverage in the same build directory reuses the locked package.
+
+  $ DUNE_TRACE=cache dune runtest --coverage
+  From the locked library
+  $ dune trace cat --trace-file _build-coverage/trace.csexp \
+  >   | jq_dune -s '[ cacheMissesMatching("/[.]pkg/") ] | length'
+  0
 
 The report contains only the workspace source.
 
@@ -49,3 +57,9 @@ ocamlopt identify itself when compiling with the coverage flags.
   ok
   $ grep '^SF:' _build-coverage/lcov.info
   SF:test.ml
+
+The warm run reuses the compiler, the linked test and its coverage.
+
+  $ mv _build-coverage/lcov.info saved.info
+  $ dune runtest --coverage --sandbox=copy
+  $ cmp saved.info _build-coverage/lcov.info
