@@ -188,11 +188,25 @@ static void coverage_error(void) {
   _exit(125);
 }
 
+/* Only coverage actions have a session directory between .action-trace
+   and the action digest. Check the immediate parent, even in nested builds. */
+static int coverage_action(const char *dir) {
+  static const char prefix[] = "/.action-trace/coverage_";
+  const char *session = dir;
+  while ((session = strstr(session, prefix))) {
+    session += sizeof(prefix) - 1;
+    const char *slash = strchr(session, '/');
+    if (slash && slash > session && slash[1] && !strchr(slash + 1, '/'))
+      return 1;
+  }
+  return 0;
+}
+
 __attribute__((constructor)) static void dune_coverage_start(void) {
   int saved = errno;
   const char *dir = getenv("DUNE_ACTION_TRACE_DIR");
   size_t len = (uintptr_t)__dune_cov_stop - (uintptr_t)__dune_cov_start;
-  if (!dir || !len || !strstr(dir, SESSION)) return;
+  if (!dir || !len || !coverage_action(dir)) return;
   if (mkdir(dir, 0700) && errno != EEXIST) coverage_error();
   char *name;
   if (asprintf(&name, "%s/dune-coverage-XXXXXX", dir) < 0)
@@ -216,23 +230,29 @@ __attribute__((constructor)) static void dune_coverage_start(void) {
 |}
 ;;
 
-let support =
-  lazy
-    (let make suffix data =
-       let file = Temp.create File ~prefix:"dune-coverage" ~suffix in
-       Io.write_file_exn file data;
-       file
-     in
-     let script = make ".ld" layout in
-     (* A new link identity invalidates actions consuming this executable
-       even when all object files and locked dependencies are cached. *)
-     let directory = Option.value_exn (Coverage.directory ()) in
-     let session = "/" ^ Filename.to_string (Path.basename directory) ^ "/" in
-     make ".c" (sprintf "#define SESSION %S\n%s" session runtime), script)
+let runtime_file dir = Path.Build.relative dir "native-coverage.c"
+let script_file dir = Path.Build.relative dir "native-coverage.ld"
+
+(* Share tracked link inputs across all executables in a context. *)
+let gen_rules ~dir =
+  if not (Coverage.enabled ())
+  then Memo.return ()
+  else
+    Memo.parallel_iter
+      [ runtime_file dir, runtime; script_file dir, layout ]
+      ~f:(fun (path, contents) ->
+        let { Action_builder.With_targets.build; targets } =
+          Action_builder.write_file path contents
+        in
+        Rules.Produce.rule (Rule.make ~targets build))
 ;;
 
-let link_flags () =
-  let stub, script = Lazy.force support in
+let link_flags ctx =
+  let dir =
+    Path.Build.relative_fname (Context.build_dir ctx) Filename.dune_dir_basename
+  in
+  let stub = Path.build (runtime_file dir) in
+  let script = Path.build (script_file dir) in
   Command.Args.S
     [ A "-ccopt"; Dep stub; A "-ccopt"; Concat ("", [ A "-Wl,-T,"; Dep script ]) ]
 ;;

@@ -9,4 +9,5 @@ val instrument
   -> Action.Full.t
   -> Action.Full.t Action_builder.t
 
-val link_flags : unit -> Command.Args.any Command.Args.t
+val gen_rules : dir:Path.Build.t -> unit Memo.t
+val link_flags : Context.t -> Command.Args.any Command.Args.t

@@ -36,12 +36,6 @@ module Restore_result = struct
     | Restored data -> f data
     | (Not_found_in_cache | Error _) as res -> res
   ;;
-
-  let map t ~f =
-    match t with
-    | Restored data -> Restored (f data)
-    | (Not_found_in_cache | Error _) as res -> res
-  ;;
 end
 
 let restore_file_content path : string Restore_result.t =
@@ -120,6 +114,7 @@ module Artifacts = struct
            storing artifacts in the cache. We keep the order to avoid confusion
            even though sorting the entries is tempting. *)
         entries : Metadata_entry.t list
+      ; coverage : Action_result.coverage
       }
 
     let repr =
@@ -128,18 +123,51 @@ module Artifacts = struct
         [ Repr.field "files" (Repr.list Metadata_entry.repr) ~get:(fun t -> t.entries) ]
     ;;
 
-    let to_sexp { entries } =
+    let to_sexp { entries; coverage } =
+      let metadata =
+        match coverage with
+        | [] -> []
+        | _ ->
+          let files =
+            List.map coverage ~f:(fun (path, lines) ->
+              Sexp.List [ Atom path; Atom lines ])
+          in
+          [ Sexp.List (Atom "coverage" :: files) ]
+      in
       Sexp.List
-        [ List [ Atom "metadata" ]
+        [ List (Atom "metadata" :: metadata)
         ; List (Atom "files" :: List.map entries ~f:Metadata_entry.to_sexp)
         ]
     ;;
 
+    let rec parse_coverage prev acc = function
+      | [] -> Ok (List.rev acc)
+      | Sexp.List [ Atom path; Atom lines ] :: rest when String.compare prev path = Lt ->
+        let open Result.O in
+        let* _ = Metadata_entry.path_of_sexp path in
+        parse_coverage path ((path, lines) :: acc) rest
+      | _ -> Error (Failure "Invalid coverage entry in cache metadata")
+    ;;
+
+    let rec parse_metadata coverage = function
+      | [] -> Ok coverage
+      | Sexp.List (Atom "coverage" :: (_ :: _ as files)) :: rest
+        when List.is_empty coverage ->
+        let open Result.O in
+        let* coverage = parse_coverage "" [] files in
+        parse_metadata coverage rest
+      | (List (Atom "coverage" :: _) | Atom "coverage") :: _ ->
+        Error (Failure "Invalid or duplicate coverage in cache metadata")
+      | _ :: rest -> parse_metadata coverage rest
+    ;;
+
     let of_sexp = function
-      | Sexp.List [ List (Atom "metadata" :: _metadata); List (Atom "files" :: entries) ]
+      | Sexp.List [ List (Atom "metadata" :: metadata); List (Atom "files" :: entries) ]
         ->
+        let open Result.O in
+        let* coverage = parse_metadata [] metadata in
         let rec loop seen acc = function
-          | [] -> Ok { entries = List.rev acc }
+          | [] -> Ok { entries = List.rev acc; coverage }
           | entry :: rest ->
             (match Metadata_entry.of_sexp entry with
              | Error _ as e -> e
@@ -174,7 +202,14 @@ module Artifacts = struct
       | Error _ -> Mismatch (Atom "Malformed value in cache")
       | Ok existing ->
         (match List.equal Metadata_entry.equal t.entries existing.entries with
-         | true -> Match
+         | true ->
+           if
+             List.equal
+               (Tuple.T2.equal String.equal String.equal)
+               t.coverage
+               existing.coverage
+           then Match
+           else Mismatch (Atom "Coverage differs from the cached result")
          | false ->
            Mismatch
              (Sexp.record
@@ -192,8 +227,7 @@ module Artifacts = struct
         | Error e -> Error e)
     ;;
 
-    let store entries ~mode ~rule_digest : Store_result.t =
-      let metadata = { entries } in
+    let store metadata ~mode ~rule_digest : Store_result.t =
       let path_in_cache = Layout.metadata_path ~rule_or_action_digest:rule_digest in
       let content = Csexp.to_string (to_sexp metadata) in
       match Util.write_atomically ~mode ~content path_in_cache with
@@ -227,9 +261,4 @@ module Artifacts = struct
       Layout.metadata_path ~rule_or_action_digest:rule_digest |> load
     ;;
   end
-
-  let list ~rule_digest =
-    Metadata_file.restore ~rule_digest
-    |> Restore_result.map ~f:(fun ({ entries } : Metadata_file.t) -> entries)
-  ;;
 end

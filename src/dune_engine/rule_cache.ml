@@ -89,8 +89,18 @@ module Database = struct
   ;;
 end
 
-let store ~targets ~head_target ~rule_digest ~dynamic_deps_stages ~targets_digest =
-  Database.set head_target { rule_digest; dynamic_deps_stages; targets_digest } targets
+let store
+      ~targets
+      ~head_target
+      ~rule_digest
+      ~dynamic_deps_stages
+      ~targets_digest
+      ~coverage
+  =
+  Database.set
+    head_target
+    { rule_digest; dynamic_deps_stages; targets_digest; coverage }
+    targets
 ;;
 
 module Miss_reason = struct
@@ -171,7 +181,10 @@ let lookup_impl ~rule_digest ~targets ~env ~build_deps =
          later stages). *)
     let rec loop stages =
       match stages with
-      | [] -> Fiber.return (Hit produced_targets)
+      | [] ->
+        Fiber.return
+          (Hit
+             { Dune_cache.Action_result.produced_targets; coverage = prev_trace.coverage })
       | (deps, old_digest) :: rest ->
         let open Fiber.O in
         let* deps = Memo.run (build_deps deps) in
@@ -188,7 +201,7 @@ let lookup_impl ~rule_digest ~targets ~env ~build_deps =
 ;;
 
 let lookup ~always_rerun ~rule_digest ~targets ~env ~build_deps
-  : Digest.t Targets.Produced.t option Fiber.t
+  : Dune_cache.Action_result.t option Fiber.t
   =
   let open Fiber.O in
   (if always_rerun

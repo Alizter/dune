@@ -38,8 +38,8 @@ you have ``genhtml`` installed, run
 
 Coverage uses a separate build directory by default. An explicit
 ``--build-dir`` or ``DUNE_BUILD_DIR`` takes precedence. Each invocation
-replaces the previous report. Failed builds and builds that run no
-measurable code leave no report. With ``exec``, Dune waits for the program
+replaces the previous report. Failed builds and builds with no measurable
+coverage leave no report. With ``exec``, Dune waits for the program
 to exit, records its coverage and returns its exit status.
 
 No instrumentation stanza, extra PPX or lockfile edit is needed. Dune
@@ -55,10 +55,17 @@ launched executable. For ``build`` and ``runtest``, this includes workspace
 tools run while building the requested targets. For ``exec``, only the
 program and its children contribute.
 
-Coverage relinks native executables to rerun actions that depend on
-them. It can affect timing and memory layout. Use local, one-shot builds.
-Watch mode, forwarding to another Dune instance, action runners and
-``exec --no-build`` are unsupported.
+Dune stores coverage alongside each action's other outputs in the
+workspace cache and, for eligible actions, the shared cache. Each report
+combines the results of the actions needed for the requested targets,
+including cache hits. For example, running ``dune runtest --coverage``
+again can regenerate a deleted report without relinking or rerunning
+unchanged tests. Selecting fewer tests also drops the results of actions
+that are no longer needed. ``dune exec --coverage`` always runs the program.
+
+Instrumentation can affect timing and memory layout. Use local, one-shot
+builds. Watch mode, forwarding to another Dune instance, action runners
+and ``exec --no-build`` are unsupported.
 
 Specifying What to Instrument
 =============================

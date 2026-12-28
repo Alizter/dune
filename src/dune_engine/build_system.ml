@@ -423,6 +423,7 @@ let compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_paramet
       execution_parameters
       |> Execution_parameters.set_sandbox_actions false
       |> Execution_parameters.set_use_sandbox_policy false
+      |> Execution_parameters.set_collect_coverage false
   in
   let d = Digest.Manual.create () in
   try
@@ -458,6 +459,7 @@ let report_evaluated_rule_exn () =
 module Exec_result = struct
   type t =
     { produced_targets : unit Targets.Produced.t
+    ; coverage : Dune_cache.Action_result.coverage
     ; dynamic_deps_stages : (Dep.Set.t * Digest.t) list
     }
 end
@@ -654,7 +656,13 @@ and execute_action_for_rule
   let execute_action sandbox =
     let runs_process = Action.runs_process action in
     let action_trace =
-      if runs_process then Some (Action_trace.create rule_digest) else None
+      if runs_process
+      then
+        Some
+          (Action_trace.create
+             ~coverage:(Execution_parameters.collect_coverage execution_parameters)
+             rule_digest)
+      else None
     in
     let sandbox_root = Sandbox.root sandbox in
     let is_sandboxed = Option.is_some sandbox_root in
@@ -691,7 +699,7 @@ and execute_action_for_rule
     let root = Path.build (Sandbox.map_path sandbox root) in
     let execute () =
       let dynamic_deps_stages = ref [] in
-      let* () =
+      let* coverage =
         let input =
           let env =
             match action_trace with
@@ -725,11 +733,14 @@ and execute_action_for_rule
           dynamic_deps_stages := (deps, digest) :: !dynamic_deps_stages
         in
         match action_trace with
-        | None -> Action_exec.exec input ~build_deps
+        | None ->
+          let+ () = Action_exec.exec input ~build_deps in
+          []
         | Some action_trace ->
-          Fiber.finalize
-            (fun () -> Action_exec.exec input ~build_deps)
-            ~finally:(fun () -> Action_trace.collect action_trace)
+          let+ (), coverage =
+            Action_trace.run action_trace (fun () -> Action_exec.exec input ~build_deps)
+          in
+          coverage
       in
       let+ () =
         (* The stamp file for anonymous actions is always created outside
@@ -744,6 +755,7 @@ and execute_action_for_rule
       match Targets.Produced.of_validated targets with
       | Ok produced_targets ->
         { Exec_result.produced_targets
+        ; coverage
         ; dynamic_deps_stages = List.rev !dynamic_deps_stages
         }
       | Error error -> User_error.raise ~loc (Targets.Produced.Error.message error)
@@ -898,11 +910,11 @@ and execute_rule_action
     let rule_digest =
       compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters
     in
-    let* (produced_targets : Digest.t Targets.Produced.t) =
+    let* { Dune_cache.Action_result.produced_targets; coverage } =
       (* Step I. Check if the workspace-local cache is up to date. *)
       Rule_cache.lookup ~always_rerun ~rule_digest ~targets ~env:props.env ~build_deps
       >>= function
-      | Some produced_targets -> Fiber.return produced_targets
+      | Some result -> Fiber.return result
       | None ->
         let can_go_in_shared_cache =
           props.can_go_in_shared_cache
@@ -932,11 +944,11 @@ and execute_rule_action
           in
           Targets.Validated.iter targets ~file:remove_file ~dir:Rule_cache.delete_subtree
         in
-        let* produced_targets, dynamic_deps_stages =
+        let* (result : Dune_cache.Action_result.t), dynamic_deps_stages =
           (* Step III. Try to restore artifacts from the shared cache. *)
           Dune_cache.Shared.lookup ~can_go_in_shared_cache ~rule_digest ~targets
           >>= function
-          | Some produced_targets ->
+          | Some result ->
             (* Rules with dynamic deps can't be stored to the shared cache
                (see the [Action.is_dynamic] check above), so we know this is
                not a dynamic action, so returning an empty list is correct.
@@ -944,7 +956,7 @@ and execute_rule_action
                is precisely the reason why we don't store dynamic actions in
                the shared cache. *)
             let dynamic_deps_stages = [] in
-            Fiber.return (produced_targets, dynamic_deps_stages)
+            Fiber.return (result, dynamic_deps_stages)
           | None ->
             (* Step IV. Execute the build action. *)
             let* job_slots =
@@ -971,20 +983,29 @@ and execute_rule_action
                 ~can_go_in_shared_cache
                 ~loc
                 ~rule_digest
+                ~coverage:exec_result.coverage
                 ~produced_targets:exec_result.produced_targets
             in
-            Fiber.return (produced_targets, exec_result.dynamic_deps_stages)
+            Fiber.return
+              ( { Dune_cache.Action_result.produced_targets
+                ; coverage = exec_result.coverage
+                }
+              , exec_result.dynamic_deps_stages )
         in
         (* For file-only rules the target names are already in [rule_digest].
            Paths inside directory targets are only known after execution. *)
         Rule_cache.store
-          ~targets:produced_targets
+          ~coverage:result.coverage
+          ~targets:result.produced_targets
           ~head_target:(Targets.Validated.head targets)
           ~rule_digest
           ~dynamic_deps_stages
-          ~targets_digest:(Targets.Produced.digest produced_targets);
-        Fiber.return produced_targets
+          ~targets_digest:(Targets.Produced.digest result.produced_targets);
+        Fiber.return result
     in
+    (* Use the same output on a fresh execution and either kind of cache hit.
+       Only validated actions reached by this request contribute. *)
+    Native_coverage.merge coverage;
     let+ () =
       match mode, !Clflags.promote with
       | (Rule.Mode.Standard | Fallback | Ignore_source_files), _ | Promote _, Some Never

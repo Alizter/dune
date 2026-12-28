@@ -190,6 +190,7 @@ module Rule_cache = struct
       { rule_digest : Digest.t
       ; dynamic_deps_stages : (Dep.Set.t * Digest.t) list
       ; targets_digest : Digest.t
+      ; coverage : Dune_cache.Action_result.coverage
       }
 
     let repr =
@@ -201,6 +202,8 @@ module Rule_cache = struct
             (Repr.list (Repr.pair (Repr.abstract Dep.Set.to_dyn) digest_repr))
             ~get:(fun t -> t.dynamic_deps_stages)
         ; Repr.field "targets_digest" digest_repr ~get:(fun t -> t.targets_digest)
+        ; Repr.field "coverage" (Repr.list Repr.string) ~get:(fun t ->
+            List.map t.coverage ~f:fst)
         ]
     ;;
   end
@@ -320,7 +323,7 @@ module P = Persistent.Make (struct
     type nonrec t = t
 
     let name = "WORKSPACE-CACHE"
-    let version = 7
+    let version = 8
     let sharing = true
     let repr = repr
   end)

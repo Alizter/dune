@@ -22,9 +22,9 @@ let add_to_env t env =
     ~value:(Path.to_absolute_filename (Path.build t.dir))
 ;;
 
-let create digest =
+let create ~coverage digest =
   let root =
-    match Native_coverage.directory () with
+    match if coverage then Native_coverage.directory () else None with
     | None -> Lazy.force action_trace_root
     | Some dir -> Path.as_in_build_dir_exn dir
   in
@@ -54,7 +54,7 @@ let collect_file file ~digest =
       loop false)
 ;;
 
-let collect_existing ~root ~root_path ~digest =
+let collect_existing ~root ~root_path ~digest ~coverage =
   let unrecognized = Queue.create () in
   let errors = Queue.create () in
   let emitted = ref false in
@@ -75,7 +75,9 @@ let collect_existing ~root ~root_path ~digest =
   let on_file ~dir fname () =
     let file = build_path_of ~dir fname in
     try
-      if (not (Native_coverage.collect (Path.build file))) && collect_file file ~digest
+      if
+        (not (Native_coverage.collect coverage (Path.build file)))
+        && collect_file file ~digest
       then emitted := true
     with
     | exn -> Queue.push errors exn
@@ -135,10 +137,16 @@ let collect_existing ~root ~root_path ~digest =
     Fiber.reraise_all errors
 ;;
 
-let collect { dir; digest } =
+let collect { dir; digest } ~coverage =
   let* () = Fiber.return () in
   let root_path = Path.build dir in
   match Path.Untracked.lstat root_path with
   | Error (Unix.ENOENT, _, _) -> Fiber.return ()
-  | Ok _ | Error _ -> collect_existing ~root:dir ~root_path ~digest
+  | Ok _ | Error _ -> collect_existing ~root:dir ~root_path ~digest ~coverage
+;;
+
+let run t f =
+  let coverage = Native_coverage.create () in
+  let+ result = Fiber.finalize f ~finally:(fun () -> collect t ~coverage) in
+  result, Native_coverage.finish coverage
 ;;

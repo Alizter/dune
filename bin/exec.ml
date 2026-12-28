@@ -369,16 +369,18 @@ let exec_building_directly ~coverage ~common ~config ~context ~prog ~args ~no_re
           let* path, args, env = Build_system.run_exn prepare in
           Dune_engine.Native_coverage.reset ();
           let module Trace = Dune_engine.Action_trace in
-          let trace = Trace.create (Dune_digest.string "exec") in
+          let trace = Trace.create ~coverage:true (Dune_digest.string "exec") in
           let env = Trace.add_to_env trace env in
-          Fiber.finalize
-            (fun () ->
-               Dune_engine.Process.run_inherit_std_in_out
-                 ~dir:(Path.of_string Fpath.initial_cwd)
-                 ~env
-                 path
-                 args)
-            ~finally:(fun () -> Trace.collect trace)))
+          let+ code, coverage =
+            Trace.run trace (fun () ->
+              Dune_engine.Process.run_inherit_std_in_out
+                ~dir:(Path.of_string Fpath.initial_cwd)
+                ~env
+                path
+                args)
+          in
+          Dune_engine.Native_coverage.merge coverage;
+          code))
     in
     if code <> 0 then exit code
   | No ->

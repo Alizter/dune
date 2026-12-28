@@ -244,17 +244,9 @@ let link_exe
           ; Dyn
               (let top_sorted_cms = Cm_files.top_sorted_cms cm_files ~mode in
                Action_builder.map top_sorted_cms ~f:(fun x -> Command.Args.Deps x))
-          ; (if coverage then Native_probes.link_flags () else Command.Args.empty)
+          ; (if coverage then Native_probes.link_flags ctx else Command.Args.empty)
           ; Dyn link_args
           ]
-  in
-  let action_with_targets =
-    if coverage
-    then
-      Action_builder.With_targets.map
-        action_with_targets
-        ~f:(Action.Full.add_can_go_in_shared_cache false)
-    else action_with_targets
   in
   let* mode =
     let sctx = Compilation_context.super_context cctx in

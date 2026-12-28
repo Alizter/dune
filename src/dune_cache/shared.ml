@@ -180,10 +180,12 @@ let link_even_if_there_are_too_many_links_already ~src ~dst =
                       ])))))
 ;;
 
-let store_metadata ~mode ~rule_digest (artifacts : Digest.t Targets.Produced.t) =
-  Targets.Produced.to_list_map artifacts ~f:(fun target digest ->
-    { Artifacts.Metadata_entry.path = target; digest })
-  |> Artifacts.Metadata_file.store ~mode ~rule_digest
+let store_metadata ~mode ~rule_digest ~coverage (artifacts : Digest.t Targets.Produced.t) =
+  let entries =
+    Targets.Produced.to_list_map artifacts ~f:(fun path digest ->
+      { Artifacts.Metadata_entry.path; digest })
+  in
+  Artifacts.Metadata_file.store ~mode ~rule_digest { entries; coverage }
 ;;
 
 (* Computing digests can be slow, so we do that in parallel directly in
@@ -307,7 +309,9 @@ let store_to_cache ~mode ~temp_dir artifacts =
         Store_result.combine results result)
 ;;
 
-let store_artifacts ~mode ~rule_digest targets : Store_artifacts_result.t Fiber.t =
+let store_artifacts ~mode ~rule_digest ~coverage targets
+  : Store_artifacts_result.t Fiber.t
+  =
   compute_digests_in_build_dir ~targets
   >>= function
   | Error exn -> Fiber.return (Store_artifacts_result.Error (exn, None))
@@ -318,7 +322,9 @@ let store_artifacts ~mode ~rule_digest targets : Store_artifacts_result.t Fiber.
       | (Store_result.Error _ | Will_not_store_due_to_non_determinism _) as result ->
         result
       | (Stored | Already_present) as result ->
-        Store_result.combine result (store_metadata ~mode ~rule_digest artifacts)
+        Store_result.combine
+          result
+          (store_metadata ~mode ~rule_digest ~coverage artifacts)
     in
     (match (mode : Mode.t) with
      | Hardlink -> Fiber.return (store ())
@@ -330,7 +336,7 @@ let store_artifacts ~mode ~rule_digest targets : Store_artifacts_result.t Fiber.
 ;;
 
 module File_restore = struct
-  exception E of Digest.t Targets.Produced.t Restore_result.t
+  exception E of Action_result.t Restore_result.t
 
   let hardlink ~src ~dst =
     match link_even_if_there_are_too_many_links_already ~src ~dst with
@@ -408,8 +414,8 @@ module File_restore = struct
 end
 
 let restore_artifacts ~mode ~rule_digest ~target_dir =
-  Artifacts.list ~rule_digest
-  |> Restore_result.bind ~f:(fun (entries : Artifacts.Metadata_entry.t list) ->
+  Artifacts.Metadata_file.restore ~rule_digest
+  |> Restore_result.bind ~f:(fun { Artifacts.Metadata_file.entries; coverage } ->
     match
       Path.Local.Map.of_list_map
         entries
@@ -423,7 +429,7 @@ let restore_artifacts ~mode ~rule_digest ~target_dir =
       let artifacts = Targets.Produced.of_files target_dir files in
       (try
          File_restore.create_all_or_none mode artifacts;
-         Restored artifacts
+         Restored { Action_result.produced_targets = artifacts; coverage }
        with
        | File_restore.E result ->
          (* If [result] is [Not_found_in_cache] then one of the entries mentioned in
@@ -470,7 +476,7 @@ let on_restore_result ~rule_digest ~targets = function
 ;;
 
 let try_to_restore_from_shared_cache ~mode ~rule_digest ~(targets : Targets.Validated.t)
-  : Digest.t Targets.Produced.t option Fiber.t
+  : Action_result.t option Fiber.t
   =
   let restore () = restore_artifacts ~mode ~rule_digest ~target_dir:targets.root in
   match (mode : Mode.t) with
@@ -484,9 +490,7 @@ let try_to_restore_from_shared_cache ~mode ~rule_digest ~(targets : Targets.Vali
     Dune_scheduler.Scheduler.async_exn restore >>| on_restore_result ~rule_digest ~targets
 ;;
 
-let lookup ~can_go_in_shared_cache ~rule_digest ~targets
-  : Digest.t Targets.Produced.t option Fiber.t
-  =
+let lookup ~can_go_in_shared_cache ~rule_digest ~targets : Action_result.t option Fiber.t =
   if not can_go_in_shared_cache
   then Fiber.return (on_miss ~rule_digest ~targets Miss_reason.Cannot_go_in_shared_cache)
   else (
@@ -506,7 +510,7 @@ let lookup ~can_go_in_shared_cache ~rule_digest ~targets
 (* If this function fails to store the rule to the shared cache, it returns
    [None] because we don't want this to be a catastrophic error. We simply log
    this incident and continue without saving the rule to the shared cache. *)
-let try_to_store_to_shared_cache ~mode ~rule_digest ~loc ~produced_targets
+let try_to_store_to_shared_cache ~mode ~rule_digest ~loc ~coverage ~produced_targets
   : Digest.t Targets.Produced.t option Fiber.t
   =
   let hex = Digest.to_string rule_digest in
@@ -534,7 +538,7 @@ let try_to_store_to_shared_cache ~mode ~rule_digest ~loc ~produced_targets
       ];
     Fiber.return None
   | Ok targets ->
-    store_artifacts ~mode ~rule_digest targets
+    store_artifacts ~mode ~rule_digest ~coverage targets
     >>| (function
      | Stored targets_and_digests ->
        Log.info "cache store success" [ "hex", Dyn.string hex ];
@@ -666,13 +670,14 @@ let examine_targets_and_store
       ~can_go_in_shared_cache
       ~loc
       ~rule_digest
+      ~coverage
       ~(produced_targets : unit Targets.Produced.t)
   : Digest.t Targets.Produced.t Fiber.t
   =
   match !config with
   | Enabled { storage_mode = mode; reproducibility_check = _ } when can_go_in_shared_cache
     ->
-    try_to_store_to_shared_cache ~mode ~rule_digest ~produced_targets ~loc
+    try_to_store_to_shared_cache ~mode ~rule_digest ~coverage ~produced_targets ~loc
     >>= (function
      | Some produced_targets_with_digests -> Fiber.return produced_targets_with_digests
      | None -> compute_target_digests_or_raise_error ~loc ~produced_targets)

@@ -46,7 +46,7 @@ let trim_broken_metadata_entries_for_layout (module L : Layout.Versioned) ~trimm
             (* Preserve metadata on transient or permission I/O errors (e.g.
                EACCES, EMFILE, EIO). *)
             false
-          | Restored { entries } ->
+          | Restored { entries; _ } ->
             List.exists entries ~f:(function
               | { Local.Artifacts.Metadata_entry.digest = None; path = _ } ->
                 (* no digest means it's a directory. *)
