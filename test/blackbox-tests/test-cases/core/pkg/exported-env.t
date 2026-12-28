@@ -49,8 +49,8 @@ also receives standard install paths and the shell environment.
   >   | jq -c '[.[].deps[] | .Env? // empty] | sort'
   []
 
-Changing FOO should update the installed consumer. Known regression: without
-an environment dependency, only a fresh build sees the new value.
+Changing FOO updates the installed consumer even though the exporting
+package has the same installed files.
 
   $ make_lockpkg test <<EOF
   > (version 0.0.1)
@@ -63,7 +63,7 @@ an environment dependency, only a fresh build sees the new value.
   $ build_pkg usetest > /dev/null 2>&1
   $ target=$(get_build_pkg_dir usetest)/target
   $ cat "$target/environment"
-  bar/1.2.3
+  baz/1.2.3
   $ fresh=_fresh/${target#_build/}
   $ dune build --build-dir _fresh "$fresh" > /dev/null 2>&1
   $ cat "$fresh/environment"

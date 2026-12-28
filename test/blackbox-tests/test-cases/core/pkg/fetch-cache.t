@@ -42,11 +42,6 @@ build should be retrieved from the cache and the build succeed:
   $ export DUNE_CACHE=enabled
   $ build_pkg test
 
-The cached download should also work offline in a different build directory.
+The cached download also works offline in a different build directory.
 
   $ dune build --build-dir _other @pkg-install
-  File "dune.lock/test.pkg", line 4, characters 7-25:
-  4 |   (url http://localhost:1)
-             ^^^^^^^^^^^^^^^^^^
-  Error: Download failed with code 404
-  [1]

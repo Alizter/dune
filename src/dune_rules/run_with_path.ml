@@ -180,7 +180,7 @@ module Spec = struct
     }
 
   let name = "run-with-path"
-  let version = 3
+  let version = 4
   let runs_process = true
   let can_run_in_action_runner = true
 
@@ -211,7 +211,9 @@ module Spec = struct
         Sexp.List
           (Array.Immutable.to_list_map x ~f:(function
              | String s -> Sexp.Atom s
-             | Path p -> path p
+             (* A path is made absolute at execution, unlike a literal
+                string with the same relative spelling. *)
+             | Path p -> Sexp.List [ Atom "path"; path p ]
              | Jobs _ -> Sexp.List [ Atom "jobs" ])))
     in
     List [ List ([ prog ] @ args); path ocamlfind_destdir ]

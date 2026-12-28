@@ -208,22 +208,33 @@ module Install_cookie = struct
   type t = Path.t list Section.Map.t Gen.t
 
   module Persistent = Persistent.Make (struct
-      type nonrec t = (Section.t * Path.t list) list Gen.t
+      type nonrec t = (Section.t * Path.Local.t list) list Gen.t
 
       let sharing = false
       let name = "INSTALL-COOKIE"
-      let version = 4
-      let repr = Gen.repr (Repr.list (Repr.pair Section.repr (Repr.list Path.repr)))
+      let version = 5
+      let repr = Gen.repr (Repr.list (Repr.pair Section.repr (Repr.list Path.Local.repr)))
     end)
 
   let load_exn f =
     match Persistent.load f with
-    | Some f -> { f with files = Section.Map.of_list_exn f.files }
+    | Some cookie ->
+      let target_dir = Path.parent_exn f in
+      let files =
+        Section.Map.of_list_exn cookie.files
+        |> Section.Map.map ~f:(List.map ~f:(Path.append_local target_dir))
+      in
+      { cookie with files }
     | None -> User_error.raise ~loc:(Loc.in_file f) [ Pp.text "unable to load" ]
   ;;
 
   let dump path (t : t) =
-    Persistent.dump path { t with files = Section.Map.to_list t.files }
+    let prefix = Path.parent_exn path in
+    let files =
+      Section.Map.to_list_map t.files ~f:(fun section files ->
+        section, List.map files ~f:(Path.drop_prefix_exn ~prefix))
+    in
+    Persistent.dump path { t with files }
   ;;
 
   let read (paths : Path.t Paths.t) =
@@ -416,6 +427,16 @@ module Pkg = struct
      tools and libraries required to build the package [t] inside the
      faux opam directory contained in the _build dir. *)
   let build_env t = build_env_of_deps @@ deps_closure t
+
+  (* The order of dependencies determines PATH precedence. Hash the inputs
+     to [build_env_of_deps] before rendering the install paths as absolute
+     filenames. An export may itself depend on the context name. *)
+  let build_env_digest t =
+    let deps =
+      List.map (deps_closure t) ~f:(fun dep -> dep.info.name, dep.exported_env)
+    in
+    Digest.repr Repr.(list (pair Package.Name.repr (list (Env_update.repr string)))) deps
+  ;;
 
   let base_env t =
     Env.Map.of_list_exn
@@ -756,7 +777,7 @@ module Action_expander = struct
         }
 
       let name = "substitute"
-      let version = 6
+      let version = 7
       let runs_process = false
       let can_run_in_action_runner = false
       let bimap t f g = { t with src = f t.src; dst = g t.dst }
@@ -768,12 +789,12 @@ module Action_expander = struct
           ~to_:Package_variable_name.Map.to_list
       ;;
 
-      let paths_repr = Repr.T3.repr Path.repr Path.repr Package.Name.repr
-
-      let hash_input_repr =
+      let hash_input_repr ~dir =
+        let path = Repr.view Repr.string ~to_:(Path.reach ~from:dir) in
+        let paths_repr = Repr.T3.repr path path Package.Name.repr in
         Repr.T4.repr
           paths_repr
-          Repr.(list (pair Filename.repr Path.repr))
+          Repr.(list (pair Filename.repr path))
           Repr.(list (pair variable_map_repr paths_repr))
           Package_version.repr
       ;;
@@ -782,7 +803,7 @@ module Action_expander = struct
         let e =
           let paths (p : Path.t Paths.t) = p.source_dir, p.target_dir, p.name in
           Digest.repr
-            hash_input_repr
+            (hash_input_repr ~dir:expander.paths.source_dir)
             ( paths expander.paths
             , Filename.Map.to_list artifacts
             , Package.Name.Map.to_list_map depends ~f:(fun _ (m, p) -> m, paths p)
@@ -1350,18 +1371,15 @@ module Install_action = struct
       ; (* does the package have its own install command? *)
         install_action : [ `Has_install_action | `No_install_action ]
       ; package : Package.Name.t
+      ; build_env : Digest.t
       }
 
     let name = "install-file-run"
-    let version = 2
+    let version = 3
     let runs_process = false
     let can_run_in_action_runner = false
 
-    let bimap
-          ({ install_file; config_file; target_dir; install_action = _; package = _ } as t)
-          f
-          g
-      =
+    let bimap ({ install_file; config_file; target_dir; _ } as t) f g =
       { t with
         install_file = f install_file
       ; config_file = f config_file
@@ -1372,7 +1390,7 @@ module Install_action = struct
     let is_useful_to_memoize = true
 
     let encode
-          { install_file; config_file; target_dir; install_action; package }
+          { install_file; config_file; target_dir; install_action; package; build_env }
           path
           target
       : Sexp.t
@@ -1382,6 +1400,7 @@ module Install_action = struct
         ; path config_file
         ; target target_dir
         ; Atom (Package.Name.to_string package)
+        ; Atom (Digest.to_string build_env)
         ; Atom
             (match install_action with
              | `Has_install_action -> "has_install_action"
@@ -1406,6 +1425,14 @@ module Install_action = struct
         in
         Install.Entry.relative_installed_path entry ~paths
       in
+      if not (Path.is_descendant dst ~of_:(Path.build target_dir))
+      then
+        User_error.raise
+          ~loc:(Loc.in_file install_file)
+          [ Pp.textf
+              "Installed file %s is outside the package prefix."
+              (Path.to_string_maybe_quoted dst)
+          ];
       Path.mkdir_p (Path.parent_exn dst);
       dst
     ;;
@@ -1425,17 +1452,6 @@ module Install_action = struct
               (fun ~dir error acc ->
                 if dir = "" then acc else Unix_error.Detailed.raise error))
         ()
-    ;;
-
-    let maybe_drop_sandbox_dir path =
-      match Path.extract_build_context_dir_maybe_sandboxed path with
-      | None -> path
-      | Some (sandbox, source) ->
-        let ctx =
-          let name = Path.basename sandbox in
-          Path.relative_fname (Path.build Path.Build.root) name
-        in
-        Path.append_source ctx source
     ;;
 
     let section_map_of_dir install_paths =
@@ -1468,7 +1484,7 @@ module Install_action = struct
               in
               if Permissions.(test execute perm) then section' else section
           in
-          section, maybe_drop_sandbox_dir file))
+          section, file))
       |> Section.Map.of_list_multi
     ;;
 
@@ -1603,7 +1619,7 @@ module Install_action = struct
     ;;
 
     let action
-          { package; install_file; config_file; target_dir; install_action }
+          { package; install_file; config_file; target_dir; install_action; _ }
           ~ectx:_
           ~eenv:_
       =
@@ -1643,10 +1659,7 @@ module Install_action = struct
                     install_entry ~src:entry.src ~install_file ~target_dir entry))
                 >>| List.filter_opt
               in
-              List.rev_map install_entries ~f:(fun (section, file) ->
-                let file = maybe_drop_sandbox_dir file in
-                section, file)
-              |> Section.Map.of_list_multi
+              Section.Map.of_list_multi install_entries
             in
             let+ () =
               Async.async (fun () ->
@@ -1681,13 +1694,15 @@ module Install_action = struct
 
   module A = Action_ext.Make (Spec)
 
-  let action (p : Path.Build.t Paths.t) install_action =
+  let action (pkg : Pkg.t) install_action =
+    let p = pkg.write_paths in
     A.action
       { Spec.install_file = Path.build @@ Paths.install_file p
       ; config_file = Path.build @@ Paths.config_file p
       ; target_dir = p.target_dir
       ; install_action
       ; package = p.name
+      ; build_env = Pkg.build_env_digest pkg
       }
   ;;
 end
@@ -2025,7 +2040,7 @@ let build_rule context_name ~source_deps (pkg : Pkg.t) =
       copy_action, build_action, install_action, install_action_kind
     in
     let install_file_action =
-      Install_action.action pkg.write_paths install_action_kind
+      Install_action.action pkg install_action_kind
       |> Action.Full.make
       |> Action_builder.return
       |> Action_builder.with_no_targets

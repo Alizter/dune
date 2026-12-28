@@ -124,6 +124,6 @@ module Facts : sig
       original [Files.t]. *)
   val group_paths_as_fact_files : t list -> Fact.Files.t
 
-  val digest : t -> Digest.Manual.t -> env:Env.t -> unit
+  val digest : t -> Digest.Manual.t -> env:Env.t -> dir:Dpath.For_digest.t -> unit
   val to_dyn : t -> Dyn.t
 end

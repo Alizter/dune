@@ -43,6 +43,7 @@ type t =
   ; action_project_root : Path.Source.t option
   ; sandbox_actions : bool
   ; use_sandbox_policy : bool
+  ; cache_key_root : Path.Build.t option
   }
 
 let equal
@@ -55,6 +56,7 @@ let equal
       ; action_project_root
       ; sandbox_actions
       ; use_sandbox_policy
+      ; cache_key_root
       }
       t
   =
@@ -69,6 +71,7 @@ let equal
   && Option.equal Path.Source.equal action_project_root t.action_project_root
   && Bool.equal sandbox_actions t.sandbox_actions
   && Bool.equal use_sandbox_policy t.use_sandbox_policy
+  && Option.equal Path.Build.equal cache_key_root t.cache_key_root
 ;;
 
 let bool_to_int b = if b then 1 else 0
@@ -83,6 +86,7 @@ let digest
       ; action_project_root
       ; sandbox_actions
       ; use_sandbox_policy
+      ; cache_key_root
       }
   =
   let d = Digest.Manual.create () in
@@ -98,6 +102,7 @@ let digest
     lor (bool_to_int root_is_set lsl 5)
     lor (bool_to_int sandbox_actions lsl 6)
     lor (bool_to_int use_sandbox_policy lsl 7)
+    lor (bool_to_int (Option.is_some cache_key_root) lsl 8)
   in
   Digest.Manual.int d flags;
   Digest.Manual.int d action_stdout_limit;
@@ -135,6 +140,8 @@ let repr =
         ~get:(fun t -> t.action_project_root)
     ; Repr.field "sandbox_actions" Repr.bool ~get:(fun t -> t.sandbox_actions)
     ; Repr.field "use_sandbox_policy" Repr.bool ~get:(fun t -> t.use_sandbox_policy)
+    ; Repr.field "cache_key_root" (Repr.option Path.Build.repr) ~get:(fun t ->
+        t.cache_key_root)
     ]
 ;;
 
@@ -148,6 +155,7 @@ let builtin_default =
   ; action_project_root = None
   ; sandbox_actions = false
   ; use_sandbox_policy = false
+  ; cache_key_root = None
   }
 ;;
 
@@ -162,6 +170,7 @@ let set_workspace_root_to_build_path_prefix_map x t =
 let set_action_project_root x t = { t with action_project_root = x }
 let set_sandbox_actions x t = { t with sandbox_actions = x }
 let set_use_sandbox_policy x t = { t with use_sandbox_policy = x }
+let set_cache_key_root x t = { t with cache_key_root = Some x }
 let expand_aliases_in_sandbox t = t.expand_aliases_in_sandbox
 let workspace_root_to_build_path_prefix_map t = t.workspace_root_to_build_path_prefix_map
 let action_stdout_on_success t = t.action_stdout_on_success
@@ -170,3 +179,4 @@ let action_stdout_limit t = t.action_stdout_limit
 let action_stderr_limit t = t.action_stderr_limit
 let action_project_root t = t.action_project_root
 let use_sandbox_policy t = t.use_sandbox_policy
+let cache_key_root t = t.cache_key_root

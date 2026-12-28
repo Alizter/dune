@@ -206,6 +206,13 @@ managed automatically by Dune. Thus, when cleaning the build directory, the
 installed packages are cleaned as well and will be reinstalled at the next
 build.
 
+With the shared cache enabled (`--cache=enabled`), Dune can reuse a locked
+package after a change to `--build-dir` or the build context name. If the
+recipe uses `%{context_name}` and its expansion changes, Dune rebuilds the
+package. Installed files must be relocatable. Dune resolves its own install
+metadata at the new location, but cannot rewrite absolute paths embedded
+by a package's build scripts.
+
 Dune builds and installs compiler packages like other packages. Compilers
 installed this way must be relocatable. OCaml 5.5 and later are relocatable
 upstream; for older releases, the `overlay` repository provides relocatable

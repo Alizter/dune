@@ -99,7 +99,7 @@ val diff
 
 include Monoid with type t := t
 
-val digest : Dune_digest.Manual.t -> t -> unit
+val digest : Dune_digest.Manual.t -> t -> dir:Dpath.For_digest.t -> unit
 
 (** The empty action that does nothing. *)
 val empty : t
