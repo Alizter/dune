@@ -1681,8 +1681,7 @@ let parse_opam_file ~contents ~filename : OpamFile.OPAM.t =
              match Array.unsafe_get Top_key.kinds st.cur_key_id with
              | Field Available ->
                let v = parse_value_null_pos t in
-               st.available
-               <- ast_filter t (ast_list_items (ast_unwrap_list_depth 1 v));
+               st.available <- ast_filter t (ast_list_items (ast_unwrap_list_depth 1 v));
                true
              | Field Build ->
                st.build <- ast_commands t (parse_value_null_pos t);
