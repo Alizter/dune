@@ -278,6 +278,7 @@ module OPAM = struct
   let with_build build t = { t with build }
   let with_install install t = { t with install }
   let with_url url t = { t with url = Some url }
+
   let with_format_errors format_errors t =
     { t with format_errors; invalid_local_path_errors = [] }
   ;;
