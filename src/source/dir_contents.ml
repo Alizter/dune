@@ -79,9 +79,7 @@ let is_temp_dir_name fn =
   || String.ends_with ~suffix:"~" name
 ;;
 
-let is_temp_name fn =
-  Dune_scheduler.File_watcher.is_temp_name (Filename.to_string fn)
-;;
+let is_temp_name fn = Dune_scheduler.File_watcher.is_temp_name (Filename.to_string fn)
 
 let of_source_path_impl path =
   Fs_memo.dir_contents (In_source_dir path)
@@ -128,7 +126,7 @@ let of_source_path_impl path =
           Fs_memo.path_stat (In_source_dir path)
           >>| (function
            | Ok ({ st_kind = S_DIR; _ } as st) -> List.Right (fn, File.of_stats st)
-           | Ok _ | Error _ when is_temp_name fn -> List.Skip
+           | (Ok _ | Error _) when is_temp_name fn -> List.Skip
            | Ok _ | Error _ -> List.Left fn))
       >>| List.filter_partition_map ~f:Fun.id
     in
