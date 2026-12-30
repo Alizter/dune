@@ -5,14 +5,19 @@ module OpamUrl = Dune_lang.Url
 module Kind = Lexer.Kind
 
 exception Parse_error of Loc.t * string
-exception Field_error of int * int * string
+
+type field_error_kind =
+  | Other
+  | Invalid_local_path
+
+exception Field_error of field_error_kind * int * int * string
 
 let parse_error (t : Lexer.t) msg =
   raise (Parse_error (Lexer.pos_of_offsets t t.start_pos t.stop_pos, msg))
 ;;
 
 let[@inline] field_error (t : Lexer.t) msg =
-  raise (Field_error (t.start_pos, t.stop_pos, msg))
+  raise (Field_error (Other, t.start_pos, t.stop_pos, msg))
 ;;
 
 let nopatch_version = OpamPrinter.nopatch_version
@@ -1001,7 +1006,7 @@ let parse_url_section (t : Lexer.t) =
           | _ -> parse_error t "Parse error")
       done
     with
-    | Field_error (spos, epos, msg) ->
+    | Field_error (_, spos, epos, msg) ->
       Lexer.rewind t !cur_val_start;
       skip_value t;
       url_errors
@@ -1210,7 +1215,9 @@ let local_path_error_msg = function
 let parse_local_path_field (t : Lexer.t) s =
   match parse_local_path s with
   | Ok p -> p
-  | Error err -> field_error t (local_path_error_msg err)
+  | Error err ->
+    raise
+      (Field_error (Invalid_local_path, t.start_pos, t.stop_pos, local_path_error_msg err))
 ;;
 
 let ast_local_path t v = parse_local_path_field t (ast_string t v)
@@ -1286,6 +1293,7 @@ type opam_state =
   ; mutable x_locked : value option
   ; mutable extra_sources : (Path.Local.t * OpamFile.URL.t) list
   ; mutable format_errors : (string * OpamFile.bad_format) list
+  ; mutable invalid_local_path_errors : (string * OpamFile.bad_format) list
   ; mutable trap_exceptions : bool
   ; mutable cur_key_id : int
   ; mutable cur_val_start : int
@@ -1348,10 +1356,10 @@ let parse_rare_field (t : Lexer.t) (st : opam_state) (key : Top_key.rare) : unit
                v
          }
   with
-  | Field_error (_, _, msg) ->
+  | Field_error (kind, _, _, msg) ->
     Lexer.rewind t st.cur_val_start;
     let v = parse_value_ast t in
-    raise (Field_error ((Loc.start v.pos).pos_cnum, (Loc.stop v.pos).pos_cnum, msg))
+    raise (Field_error (kind, (Loc.start v.pos).pos_cnum, (Loc.stop v.pos).pos_cnum, msg))
 ;;
 
 let bad_format_file filename msg =
@@ -1483,9 +1491,11 @@ let parse_top_section (t : Lexer.t) (st : opam_state) ~key_id ~item_start ~item_
        | Some sname ->
          (match parse_local_path sname with
           | Error err ->
-            st.format_errors
-            <- skip_section_err t "extra-source" item_start (local_path_error_msg err)
-               :: st.format_errors
+            let error =
+              skip_section_err t "extra-source" item_start (local_path_error_msg err)
+            in
+            st.format_errors <- error :: st.format_errors;
+            st.invalid_local_path_errors <- error :: st.invalid_local_path_errors
           | Ok path ->
             if List.exists st.extra_sources ~f:(fun (b, _) -> Path.Local.equal b path)
             then
@@ -1530,6 +1540,7 @@ let parse_opam_file ~contents ~filename : OpamFile.OPAM.t =
     ; x_locked = None
     ; extra_sources = []
     ; format_errors = []
+    ; invalid_local_path_errors = []
     ; trap_exceptions = false
     ; cur_key_id = -1
     ; cur_val_start = 0
@@ -1646,12 +1657,17 @@ let parse_opam_file ~contents ~filename : OpamFile.OPAM.t =
              | _ -> parse_error t "Parse error")
          done
        with
-       | Field_error (spos, epos, msg) ->
+       | Field_error (kind, spos, epos, msg) ->
          Lexer.rewind t st.cur_val_start;
          skip_value t;
-         st.format_errors
-         <- mk_err t (Array.unsafe_get Top_key.names st.cur_key_id) spos epos msg
-            :: st.format_errors
+         let error =
+           mk_err t (Array.unsafe_get Top_key.names st.cur_key_id) spos epos msg
+         in
+         st.format_errors <- error :: st.format_errors;
+         (match kind with
+          | Other -> ()
+          | Invalid_local_path ->
+            st.invalid_local_path_errors <- error :: st.invalid_local_path_errors)
      done
    with
    | (OpamFile.Bad_format _ | OpamFile.Bad_version _) as e -> raise e
@@ -1704,6 +1720,7 @@ let parse_opam_file ~contents ~filename : OpamFile.OPAM.t =
     ; url = st.url
     ; synopsis = st.synopsis
     ; format_errors = st.format_errors
+    ; invalid_local_path_errors = st.invalid_local_path_errors
     }
 ;;
 

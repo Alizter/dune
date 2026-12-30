@@ -201,6 +201,8 @@ module OPAM = struct
     ; url : URL.t option
     ; synopsis : string option
     ; format_errors : (string * bad_format) list
+    ; invalid_local_path_errors : (string * bad_format) list
+      (* Subset of [format_errors] which discarded an invalid local path. *)
     }
 
   let empty =
@@ -225,6 +227,7 @@ module OPAM = struct
     ; url = None
     ; synopsis = None
     ; format_errors = []
+    ; invalid_local_path_errors = []
     }
   ;;
 
@@ -275,7 +278,9 @@ module OPAM = struct
   let with_build build t = { t with build }
   let with_install install t = { t with install }
   let with_url url t = { t with url = Some url }
-  let with_format_errors format_errors t = { t with format_errors }
+  let with_format_errors format_errors t =
+    { t with format_errors; invalid_local_path_errors = [] }
+  ;;
 
   let add_minimal_opam_version min_version t =
     let opam_version_var = Dune_lang.Package_variable_name.opam_version in

@@ -102,6 +102,8 @@ module OPAM : sig
     ; url : URL.t option
     ; synopsis : string option
     ; format_errors : (string * bad_format) list
+    ; invalid_local_path_errors : (string * bad_format) list
+      (* Subset of [format_errors] which discarded an invalid local path. *)
     }
 
   val format_version : string

@@ -39,7 +39,7 @@ The lockfile should contain the patch action.
 Absolute patch paths in opam files and extra_sources paths in lockfiles should
 be rejected cleanly instead of crashing:
 
-The invalid absolute path currently makes the entire patches field disappear,
+Reject the invalid absolute path rather than dropping the entire patches field,
 including its valid entry.
 
   $ mkpkg abs-patch <<EOF
@@ -49,45 +49,56 @@ including its valid entry.
   $ mkdir -p $mock_packages/abs-patch/abs-patch.0.0.1/files
   $ write_wrong_to_right_patch $mock_packages/abs-patch/abs-patch.0.0.1/files/foo.patch
   $ solve abs-patch
-  Solution for dune.lock:
-  - abs-patch.0.0.1
-  $ cat ${default_lock_dir}/abs-patch.0.0.1.pkg
-  (version 0.0.1)
-  
-  (build
-   (all_platforms ((action (run echo "build ran")))))
+  File "$TESTCASE_ROOT/mock-opam-repository/packages/abs-patch/abs-patch.0.0.1/opam", line 2, characters 9-36:
+  2 | patches: ["foo.patch" "/etc/passwd"]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Error: Invalid opam field "patches": path must be relative
+  [1]
+  $ test ! -e ${default_lock_dir}/abs-patch.0.0.1.pkg
 
-Root and escaping paths are also silently dropped.
+Reject root and escaping paths as well.
 
   $ mkpkg root-patch <<EOF
   > patches: ["."]
   > EOF
   $ solve root-patch
-  Solution for dune.lock:
-  - root-patch.0.0.1
+  File "$TESTCASE_ROOT/mock-opam-repository/packages/root-patch/root-patch.0.0.1/opam", line 2, characters 9-14:
+  2 | patches: ["."]
+               ^^^^^
+  Error: Invalid opam field "patches": path must not be empty or root
+  [1]
 
   $ mkpkg escaping-patch <<'EOF'
   > patches: ["..\\escape.patch"]
   > EOF
   $ solve escaping-patch
-  Solution for dune.lock:
-  - escaping-patch.0.0.1
+  File "$TESTCASE_ROOT/mock-opam-repository/packages/escaping-patch/escaping-patch.0.0.1/opam", line 2, characters 9-29:
+  2 | patches: ["..\\escape.patch"]
+               ^^^^^^^^^^^^^^^^^^^^
+  Error: Invalid opam field "patches": path escapes source directory
+  [1]
 
-Other path-bearing fields behave in the same way.
+The same applies to substitutions and extra sources.
 
   $ mkpkg abs-subst <<EOF
   > substs: ["/invalid"]
   > EOF
   $ solve abs-subst
-  Solution for dune.lock:
-  - abs-subst.0.0.1
+  File "$TESTCASE_ROOT/mock-opam-repository/packages/abs-subst/abs-subst.0.0.1/opam", line 2, characters 8-20:
+  2 | substs: ["/invalid"]
+              ^^^^^^^^^^^^
+  Error: Invalid opam field "substs": path must be relative
+  [1]
 
   $ mkpkg abs-extra-source <<EOF
   > extra-source "/invalid" { src: "https://example.com/a" }
   > EOF
   $ solve abs-extra-source
-  Solution for dune.lock:
-  - abs-extra-source.0.0.1
+  File "$TESTCASE_ROOT/mock-opam-repository/packages/abs-extra-source/abs-extra-source.0.0.1/opam", line 2, characters 0-56:
+  2 | extra-source "/invalid" { src: "https://example.com/a" }
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Error: Invalid opam field "extra-source": path must be relative
+  [1]
 
 The parser also records errors for malformed filters; those are a separate issue.
 

@@ -458,6 +458,16 @@ let opam_package_to_lock_file_pkg_single
   in
   let opam_file = Resolved_package.opam_file resolved_package in
   let loc = Resolved_package.loc resolved_package in
+  (* Invalid local paths cause the parser to discard the corresponding field.
+     Do not generate a lockfile silently missing a selected package's inputs. *)
+  List.iter opam_file.invalid_local_path_errors ~f:(fun (field, (field_loc, msg)) ->
+    if
+      String.equal field "extra-source"
+      || not (Resolved_package.dune_build resolved_package)
+    then
+      User_error.raise
+        ~loc:(Option.value field_loc ~default:loc)
+        [ Pp.textf "Invalid opam field %S: %s" field msg ]);
   let extra_sources =
     OpamFile.OPAM.extra_sources opam_file
     |> List.map ~f:(fun (opam_basename, opam_url) ->
