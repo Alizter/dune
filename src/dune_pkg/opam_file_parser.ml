@@ -935,11 +935,23 @@ let skip_section_err (t : Lexer.t) name item_start msg =
 module Url_key = struct
   type t =
     | Src
+    | Legacy_src of OpamUrl.backend
     | Checksum
     | Mirrors
     | Subpath
 
-  let all = [| "src", Src; "checksum", Checksum; "mirrors", Mirrors; "subpath", Subpath |]
+  let all =
+    [| "src", Src
+     ; "archive", Legacy_src `http
+     ; "http", Legacy_src `http
+     ; "git", Legacy_src `git
+     ; "darcs", Legacy_src `darcs
+     ; "hg", Legacy_src `hg
+     ; "local", Legacy_src `rsync
+     ; "checksum", Checksum
+     ; "mirrors", Mirrors
+     ; "subpath", Subpath
+    |]
   let names = Array.map all ~f:fst
   let kinds = Array.map all ~f:snd
   let table = Bytes.Keyword_table.create names
@@ -955,6 +967,19 @@ let parse_url_section (t : Lexer.t) =
   let cur_key_id = ref 0 in
   let cur_val_start = ref 0 in
   let buf = t.raw_buf in
+  (* In the legacy format the parser processes URL aliases in field order,
+     regardless of their position in the file. Keep that precedence. *)
+  let choose_url key_id start url =
+    (match !chosen_url with
+     | Some (previous, _, _, _) when previous < key_id ->
+       field_error t "Too many URLs"
+     | _ -> ());
+    Option.iter !chosen_url ~f:(fun (previous, _, spos, epos) ->
+      url_errors
+      := mk_err t (Array.unsafe_get Url_key.names previous) spos epos "Too many URLs"
+         :: !url_errors);
+    chosen_url := Some (key_id, url, start, t.stop_pos)
+  in
   while t.kind != Rbrace do
     try
       while t.kind != Rbrace do
@@ -987,7 +1012,13 @@ let parse_url_section (t : Lexer.t) =
             cur_key_id := key_id;
             cur_val_start := val_start;
             match Array.unsafe_get Url_key.kinds key_id with
-            | Src -> chosen_url := Some (parse_url_tok t)
+            | Src -> choose_url key_id val_start (parse_url_tok t)
+            | Legacy_src backend ->
+              let url =
+                try OpamUrl.parse ~backend ~handle_suffix:false (expect_string t) with
+                | OpamUrl.Parse_error msg -> field_error t msg
+              in
+              choose_url key_id val_start url
             | Checksum -> checksum := parse_list_depth1 t parse_hash_tok
             | Mirrors -> mirrors := parse_list_depth1 t parse_url_tok
             | Subpath -> subpath := Some (expect_string t)))
@@ -1012,7 +1043,7 @@ let parse_url_section (t : Lexer.t) =
   Lexer.next t;
   match !chosen_url with
   | None -> Error sec_stop
-  | Some u ->
+  | Some (_, u, _, _) ->
     Ok
       ( OpamFile.URL.make ~mirrors:!mirrors ~checksum:!checksum ~subpath:!subpath u
       , !url_errors )
