@@ -20,6 +20,7 @@ The repository is outside the workspace, so dune does not watch it.
   $ start_dune
   $ dune build @pkg-install
   Success
+  $ wait_for_watch_build_summary 1
   $ ls _build/_private/default/.lock/dune.lock | grep foo
   foo.1.pkg
 
