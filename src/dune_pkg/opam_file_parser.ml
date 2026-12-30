@@ -1232,8 +1232,9 @@ let ast_filter (t : Lexer.t) (l : value list) : OpamFilter.t =
     | _ -> field_error t "expected filter-expression"
   and parse_list = function
     | [] -> FBool true
+    | [ { pelem = Group ([] | _ :: _ :: _); _ } ] | _ :: _ :: _ ->
+      field_error t "expected a single filter expression"
     | [ { pelem = Group [ f ]; _ } ] | [ f ] -> aux f
-    | _ -> field_error t "expected a single filter expression"
   in
   parse_list l
 ;;
@@ -1241,6 +1242,30 @@ let ast_filter (t : Lexer.t) (l : value list) : OpamFilter.t =
 let ast_opt_filter t = function
   | [] -> None
   | l -> Some (ast_filter t l)
+;;
+
+let ast_commands t v =
+  ast_map_list
+    ~depth:2
+    t
+    (fun command ->
+       let args, filter = ast_option_pair command in
+       let args =
+         ast_map_list
+           t
+           (fun arg ->
+              let arg, filter = ast_option_pair arg in
+              let arg : OpamFile.simple_arg =
+                match arg.pelem with
+                | String s -> CString s
+                | Ident i -> CIdent i
+                | _ -> field_error t "expected ident-or-string"
+              in
+              arg, ast_opt_filter t filter)
+           args
+       in
+       args, ast_opt_filter t filter)
+    v
 ;;
 
 let ast_env_binding (t : Lexer.t) (v : value) : OpamFile.env_update =
@@ -1648,10 +1673,35 @@ let parse_opam_file ~contents ~filename : OpamFile.OPAM.t =
        with
        | Field_error (spos, epos, msg) ->
          Lexer.rewind t st.cur_val_start;
-         skip_value t;
-         st.format_errors
-         <- mk_err t (Array.unsafe_get Top_key.names st.cur_key_id) spos epos msg
-            :: st.format_errors
+         (* Nested empty groups are valid inside filters, although a
+            standalone empty group is not. Retry on the generic AST before
+            discarding an entire field. *)
+         let recovered =
+           try
+             match Array.unsafe_get Top_key.kinds st.cur_key_id with
+             | Field Available ->
+               let v = parse_value_null_pos t in
+               st.available
+               <- ast_filter t (ast_list_items (ast_unwrap_list_depth 1 v));
+               true
+             | Field Build ->
+               st.build <- ast_commands t (parse_value_null_pos t);
+               true
+             | Field Install ->
+               st.install <- ast_commands t (parse_value_null_pos t);
+               true
+             | _ -> false
+           with
+           | Field_error _ | Parse_error _ ->
+             Lexer.rewind t st.cur_val_start;
+             false
+         in
+         if not recovered
+         then (
+           skip_value t;
+           st.format_errors
+           <- mk_err t (Array.unsafe_get Top_key.names st.cur_key_id) spos epos msg
+              :: st.format_errors)
      done
    with
    | (OpamFile.Bad_format _ | OpamFile.Bad_version _) as e -> raise e
