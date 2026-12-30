@@ -21,3 +21,10 @@ BUG: Dune crashes, even when running another tool:
   Internal error! Please report to https://github.com/ocaml/dune/issues,
     ("Invalid Package_version.t", { s = "" })
   [1]
+
+The same regression affects an existing built-in command (which succeeded in
+3.25.0):
+
+  $ dune tools which utop --allow-not-installed 2>&1 | grep 'Invalid Package_version.t'
+    ("Invalid Package_version.t", { s = "" })
+  [1]
