@@ -683,8 +683,7 @@ let shutdown t =
     |> List.iter ~f:(fun (_, fs) -> Fsevents.stop fs)
 ;;
 
-let command ~backend ~watch_exclusions =
-  let inotify_special_path = Lazy.force Sync.special_dir in
+let command ~backend ~watch_exclusions ~inotify_special_path =
   match backend with
   | `Fswatch fswatch ->
     (* On all other platforms, try to use fswatch. fswatch's event filtering is
@@ -721,6 +720,17 @@ let command ~backend ~watch_exclusions =
       ]
       @ [ "--include"; inotify_special_path ]
       @ excludes )
+;;
+
+let%expect_test "fswatch exclusions use extended regular expressions" =
+  let _, args =
+    command
+      ~backend:(`Fswatch ())
+      ~watch_exclusions:standard_watch_exclusions
+      ~inotify_special_path:"_build/.sync"
+  in
+  Printf.printf "%b\n" (List.mem args "--extended" ~equal:String.equal);
+  [%expect {| true |}]
 ;;
 
 let fswatch_backend () =
@@ -829,7 +839,9 @@ let%expect_test "only the current file watcher sync marker completes a flush" =
 
 let spawn_external_watcher ~backend ~watch_exclusions =
   prepare_sync ();
-  let prog, args = command ~backend ~watch_exclusions in
+  let prog, args =
+    command ~backend ~watch_exclusions ~inotify_special_path:(Lazy.force Sync.special_dir)
+  in
   let r_stdout, w_stdout = Unix.pipe () in
   let w_stdout = Fd.unsafe_of_unix_file_descr w_stdout in
   let pid =
