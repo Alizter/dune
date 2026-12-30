@@ -13,7 +13,4 @@
    (<> %{os_type} Win32)
    %{bin-available:bash}
    %{bin-available:jq}))
- (deps
-  scheduled-failure.sh
-  %{bin:bash}
-  %{bin:jq}))
+ (deps scheduled-failure.sh %{bin:bash} %{bin:jq}))

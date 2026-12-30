@@ -19,6 +19,7 @@
  (deps
   (alias_rec .github/runtest)
   (alias_rec boot/runtest)
+  (alias_rec ci/runtest)
   (alias_rec doc/runtest)
   (alias_rec example/runtest)
   (alias_rec otherlibs/otherlibs-core-tests)
