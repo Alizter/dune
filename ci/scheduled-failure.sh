@@ -77,12 +77,12 @@ case "${1:-}" in
   report-each)
     prefix=$2
     shift 2
-    mapfile -t names < <(
-      gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" |
-        jq -r '.jobs[] | select(.conclusion == "failure") | .name')
-    for name in "${names[@]}"; do
+    names=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" |
+      jq -r '.jobs[] | select(.conclusion == "failure") | .name')
+    [ -n "$names" ] || exit 0
+    while IFS= read -r name; do
       report "$prefix ${name##* / }" "$name" "$@"
-    done
+    done <<< "$names"
     ;;
   *)
     echo "Usage: ci/scheduled-failure.sh check WORKFLOW" >&2

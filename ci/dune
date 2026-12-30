@@ -5,3 +5,12 @@
 (enabled_if
  (= %{profile} dev)
  (plugin.dune_rules check-sh))
+
+(cram
+ (applies_to scheduled-failure.t)
+ (enabled_if
+  (and
+   (<> %{os_type} Win32)
+   %{bin-available:bash}
+   %{bin-available:jq}))
+ (deps scheduled-failure.sh %{bin:bash} %{bin:jq}))
