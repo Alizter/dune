@@ -29,7 +29,8 @@ Create an issue for each failed job, stripping the reusable workflow prefix.
   Extra CI mingw
   Extra CI linux-32bit
 
-BUG: failure to list the jobs is reported as success.
+Failure to list the jobs makes the report fail.
 
   $ MOCK_JOBS=unavailable bash scheduled-failure.sh report-each "Extra CI"
   GitHub API unavailable
+  [42]
