@@ -64,3 +64,14 @@ directory should succeed without failing to stat the missing files/ directory:
   > EOF
   $ dune build _build/_private/default/.lock/dune.lock
 
+
+The pin's digest is unchanged if the parsed opam fields are unchanged, even
+when an invalid path is added to its opam file.
+
+  $ echo 'patches: ["/invalid"]' >> pinned/opam/opam
+  $ dune build _build/_private/default/.lock/dune.lock
+
+Restoring the valid opam file still allows the lock to be generated.
+
+  $ echo 'opam-version: "2.0"' > pinned/opam/opam
+  $ dune build _build/_private/default/.lock/dune.lock
