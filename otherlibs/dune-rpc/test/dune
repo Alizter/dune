@@ -1,6 +1,6 @@
 (library
  (name dune_rpc_action_plugin_tests)
- (modules :standard \ dune_rpc_quick_tests)
+ (modules :standard \ dune_rpc_quick_tests action_plugin_where_probe)
  (inline_tests)
  (libraries dune_rpc stdune)
  (preprocess
@@ -14,3 +14,14 @@
  (libraries dyn stdune dune_rpc base ppx_inline_test.config)
  (preprocess
   (pps ppx_quick_test)))
+
+(executable
+ (name action_plugin_where_probe)
+ (modules action_plugin_where_probe)
+ (libraries dune_rpc))
+
+(cram
+ (applies_to action_plugin_where.t)
+ (enabled_if
+  (= %{os_type} Unix))
+ (deps ./action_plugin_where_probe.exe))
