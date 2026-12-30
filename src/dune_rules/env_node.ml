@@ -46,6 +46,8 @@ let make
   let config_binaries = Option.value config.binaries ~default:[] in
   let local_bin_dirs =
     inherited ~field:local_bin_dirs ~root:(Memo.return []) (fun dirs ->
+      (* An explicit PATH replaces contributions inherited from parent nodes. *)
+      let dirs = if Env.mem config.env_vars ~var:Env_path.var then [] else dirs in
       Memo.return
         (match config_binaries with
          | [] -> dirs
