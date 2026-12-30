@@ -1321,7 +1321,8 @@ let parse_rare_field (t : Lexer.t) (st : opam_state) (key : Top_key.rare) : unit
     | Tags ->
       ast_map_list ~depth:1 t (ast_string t) v
       |> List.filter_map ~f:(fun tag ->
-        String.drop_prefix tag ~prefix:"flags:" |> Option.map ~f:OpamFile.pkg_flag_of_string)
+        String.drop_prefix tag ~prefix:"flags:"
+        |> Option.map ~f:OpamFile.pkg_flag_of_string)
       |> add_flags
     | Setenv ->
       st.rare_opam <- { opam with env = ast_map_list ~depth:2 t (ast_env_binding t) v }
