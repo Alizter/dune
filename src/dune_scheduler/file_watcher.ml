@@ -705,6 +705,7 @@ let command ~backend ~watch_exclusions ~inotify_special_path =
     in
     ( fswatch
     , [ "-r"
+      ; "--extended"
       ; Path.to_string Path.root
       ; (* If [inotify_special_path] is not passed here, then the [--exclude
            _build] makes fswatch not descend into [_build], which means it never
