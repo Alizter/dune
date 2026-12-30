@@ -70,6 +70,19 @@ let is_special (st_kind : Unix.file_kind) =
   | _ -> false
 ;;
 
+(* Keep the existing subtree exclusions, but editor autosave filenames such
+   as 4913 and #...# can also name real directories. *)
+let is_temp_dir_name fn =
+  let name = Filename.to_string fn in
+  String.starts_with ~prefix:".#" name
+  || String.ends_with ~suffix:".swp" name
+  || String.ends_with ~suffix:"~" name
+;;
+
+let is_temp_name fn =
+  Dune_scheduler.File_watcher.is_temp_name (Filename.to_string fn)
+;;
+
 let of_source_path_impl path =
   Fs_memo.dir_contents (In_source_dir path)
   >>= function
@@ -92,15 +105,13 @@ let of_source_path_impl path =
       Fs_memo.Dir_contents.to_list dir_contents
       |> List.filter_partition_map ~f:(fun (fn, (kind : File_kind.t)) ->
         let path = Path.Source.relative_fname path fn in
-        if
-          is_special kind
-          || Path.Source.is_in_build_dir path
-          || Dune_scheduler.File_watcher.is_temp_name (Filename.to_string fn)
+        if is_special kind || Path.Source.is_in_build_dir path || is_temp_dir_name fn
         then List.Skip
         else (
           match kind with
           | S_DIR -> List.Right (`Directory (fn, path))
           | S_LNK -> List.Right (`Symlink (fn, path))
+          | _ when is_temp_name fn -> List.Skip
           | _ -> List.Left fn))
     in
     let+ symlink_files, dirs =
@@ -117,6 +128,7 @@ let of_source_path_impl path =
           Fs_memo.path_stat (In_source_dir path)
           >>| (function
            | Ok ({ st_kind = S_DIR; _ } as st) -> List.Right (fn, File.of_stats st)
+           | Ok _ | Error _ when is_temp_name fn -> List.Skip
            | Ok _ | Error _ -> List.Left fn))
       >>| List.filter_partition_map ~f:Fun.id
     in
