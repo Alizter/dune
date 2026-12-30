@@ -952,6 +952,8 @@ module Url_key = struct
      ; "mirrors", Mirrors
      ; "subpath", Subpath
     |]
+  ;;
+
   let names = Array.map all ~f:fst
   let kinds = Array.map all ~f:snd
   let table = Bytes.Keyword_table.create names
@@ -971,8 +973,7 @@ let parse_url_section (t : Lexer.t) =
      regardless of their position in the file. Keep that precedence. *)
   let choose_url key_id start url =
     (match !chosen_url with
-     | Some (previous, _, _, _) when previous < key_id ->
-       field_error t "Too many URLs"
+     | Some (previous, _, _, _) when previous < key_id -> field_error t "Too many URLs"
      | _ -> ());
     Option.iter !chosen_url ~f:(fun (previous, _, spos, epos) ->
       url_errors
