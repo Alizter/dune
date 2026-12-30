@@ -15,16 +15,12 @@ An empty version in .ocamlformat.
   > EOF
   $ echo "version =" > .ocamlformat
 
-BUG: Dune crashes, even when running another tool:
+An empty version must not prevent unrelated tools from running:
 
   $ dune tools exec foo 2>&1 | grep -E "Internal error|Invalid|hello"
-  Internal error! Please report to https://github.com/ocaml/dune/issues,
-    ("Invalid Package_version.t", { s = "" })
-  [1]
+  hello from foo
 
-The same regression affects an existing built-in command (which succeeded in
-3.25.0):
+The built-in command also works:
 
-  $ dune tools which utop --allow-not-installed 2>&1 | grep 'Invalid Package_version.t'
-    ("Invalid Package_version.t", { s = "" })
-  [1]
+  $ dune tools which utop --allow-not-installed > utop-path && basename "$(cat utop-path)"
+  utop
