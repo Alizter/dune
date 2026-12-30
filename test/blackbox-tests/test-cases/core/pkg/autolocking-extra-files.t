@@ -64,3 +64,20 @@ directory should succeed without failing to stat the missing files/ directory:
   > EOF
   $ dune build _build/_private/default/.lock/dune.lock
 
+
+Reject an invalid path in a local pin even when the URL, version, and
+successfully parsed opam fields remain unchanged.
+
+  $ echo 'patches: ["/invalid"]' >> pinned/opam/opam
+  $ dune build _build/_private/default/.lock/dune.lock
+  File "$TESTCASE_ROOT/pinned/opam/opam", line 2, characters 9-21:
+  2 | patches: ["/invalid"]
+               ^^^^^^^^^^^^
+  Error: Invalid opam field "patches": path must be relative
+  -> required by _build/_private/default/.lock/dune.lock
+  [1]
+
+Restoring the valid opam file still allows the lock to be generated.
+
+  $ echo 'opam-version: "2.0"' > pinned/opam/opam
+  $ dune build _build/_private/default/.lock/dune.lock

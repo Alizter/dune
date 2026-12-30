@@ -266,6 +266,15 @@ let digest_opam_file (opam : OpamFile.OPAM.t) =
     url h u);
   M.option h ~f:file_url opam.url;
   M.option h ~f:M.string opam.synopsis;
+  (* A malformed local path is absent from the parsed actions but must also
+     invalidate automatic locking. Keep the digest unchanged for valid opam
+     files and do not include source locations. *)
+  (match opam.invalid_local_path_errors with
+   | [] -> ()
+   | errors ->
+     M.list h errors ~f:(fun h (field, (_, msg)) ->
+       M.string h field;
+       M.string h msg));
   M.get h |> Dune_digest.to_string
 ;;
 
