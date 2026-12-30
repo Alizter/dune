@@ -192,7 +192,8 @@ let run_context () =
       match Where.of_env Env.initial with
       | Ok (`Unix socket) when not (Filename.is_relative socket) ->
         let dir = relative_path ~root:(Sys.getcwd ()) (Filename.dirname socket) in
-        `Unix (Filename.concat dir (Filename.basename socket))
+        let relative = Filename.concat dir (Filename.basename socket) in
+        `Unix (if String.length relative < String.length socket then relative else socket)
       | Ok where -> where
       | Error `Missing -> Error.raise "unable to find a dune rpc server"
       | Error (`Exn exn) ->
