@@ -624,10 +624,20 @@ module Eval = struct
     |> Rule_plugin_runner.Registry.create
   ;;
 
-  let eval dune_files mask =
-    let mask = Mask.of_only_packages_mask mask in
+  let eval dune_files package_mask =
+    let dune_files = Appendable_list.to_list_rev dune_files in
+    let dune_files =
+      if Only_packages.mem_all package_mask
+      then dune_files
+      else
+        List.filter dune_files ~f:(fun (dir, project, _) ->
+          match Dune_project.exclusive_package project ~dir with
+          | None -> true
+          | Some package -> Only_packages.mem package_mask (Package.Id.name package))
+    in
+    let mask = Mask.of_only_packages_mask package_mask in
     let+ independent, dependent =
-      Appendable_list.to_list_rev dune_files
+      dune_files
       |> Memo.parallel_map ~f:(fun (dir, project, dune_file) ->
         let mask = Mask.combine mask (Mask.ignore_promote project) in
         let eval = { dir; project; mask } in
