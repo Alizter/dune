@@ -27,10 +27,16 @@ A tool that is not needed on the current platform is not built.
   $ dune exec foo
   hello from foo
 
-It is not run either when another tool depends on it:
+Dune does not run it either when another tool depends on it and installs it:
 
   $ echo 'depends: [ "bar" ]' >> $mock_packages/foo/foo.0.0.1/opam
   $ dune_cmd subst 'not-this-os\)' 'not-this-os) (executables bar)' dune-workspace
+  $ dune tools install tools
+  Solution for _build/.dev-tools.locks/tools:
+  - bar.0.0.1
+  - foo.0.0.1
+  $ _build/_private/default/.dev-tool/tools/bar/target/bin/bar
+  hello from bar
   $ dune tools exec bar
   Error: The tool group providing "bar" did not install it.
   [1]
