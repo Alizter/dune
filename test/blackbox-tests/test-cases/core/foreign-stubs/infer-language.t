@@ -111,3 +111,31 @@ Older language versions still require the language field.
        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Error: Field "language" is missing
   [1]
+
+Inferring C-only stubs should not add C++ linker flags to either target.
+
+  $ mkdir c-only && cd c-only
+  $ make_dune_project 3.27
+  $ echo '(use_standard_c_and_cxx_flags true)' >> dune-project
+  $ touch bindings.ml main.ml a.c b.c
+  $ cat > dune <<'EOF'
+  > (library
+  >  (name bindings)
+  >  (modules bindings)
+  >  (foreign_stubs (language c) (names a)))
+  > (executable
+  >  (name main)
+  >  (modules main)
+  >  (foreign_stubs (language c) (names b)))
+  > EOF
+  $ linker_flags () {
+  >   dune rules --format=json | jq_dune -c '[.[] |
+  >     select(any(ruleTargets[]; test("/(main.exe|bindings.cma)$"))) |
+  >     [ruleTargets, [ruleActionFlagValues("-cclib")]]] | sort'
+  > }
+  $ linker_flags > explicit
+  $ sed 's/(language c) //g' dune > inferred.dune
+  $ mv inferred.dune dune
+  $ linker_flags > inferred
+  $ cmp -s explicit inferred
+  [1]
