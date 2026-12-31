@@ -43,6 +43,21 @@ instance:
 You can also add C++ stubs to an OCaml library by specifying
 ``(language cxx)`` instead.
 
+Since Dune 3.27, you can combine C and C++ sources in one ``foreign_stubs``
+field using ``languages`` instead of ``language``:
+
+.. code:: dune
+
+   (library
+    (name mylib)
+    (foreign_stubs
+     (languages c cxx)
+     (names file1 file2 cpp_stubs)))
+
+This compiles ``file1.c`` and ``file2.c`` as C, and ``cpp_stubs.cpp`` as C++.
+See :doc:`/reference/foreign-flags` for sharing flags while keeping
+language-specific defaults.
+
 Dune is currently not flexible regarding the extension of the C/C++ source
 files. They have to be ``.c`` for C files and ``.cpp``, ``.cc`` or ``.cxx`` for
 C++ files. If you have source files with other extensions and you want to build

@@ -53,3 +53,40 @@ If the flags come from a generated file, for example from a
      (names mystubs)
      (flags (:standard (:include c_flags.sexp))))
     (c_library_flags (:standard (:include c_library_flags.sexp))))
+
+Mixing Source Languages
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Since Dune 3.27, ``foreign_stubs`` and ``foreign_library`` can select multiple
+languages with ``(languages c cxx)``. Their ``flags`` apply to every selected
+source, but ``:standard`` supplies each source's own language defaults, not a
+combination of the C and C++ flags.
+
+For example, keep language-specific options in the environment and share
+options that apply to both languages in ``flags``:
+
+.. code:: dune
+
+   (env
+    (_
+     (c_flags :standard -std=c11)
+     (cxx_flags :standard -std=c++17)))
+
+   (library
+    (name mylib)
+    (foreign_stubs
+     (languages c cxx)
+     (names c_stubs cpp_stubs)
+     (flags :standard -O2)))
+
+Here, ``c_stubs.c`` is compiled with ``-std=c11`` and ``-O2``, while
+``cpp_stubs.cpp`` is compiled with ``-std=c++17`` and ``-O2``. Omitting
+``:standard`` from ``flags`` replaces the inherited defaults for each language.
+Use separate ``foreign_stubs`` fields when different sources need different
+compilation flags within the same language.
+
+Compilation flags do not set linker flags. With
+:doc:`dune-project/use_standard_c_and_cxx_flags` enabled, listing ``cxx`` in
+``foreign_stubs`` also requests the usual C++ runtime linker defaults, even if
+``names`` selects no C++ sources. These defaults are part of ``:standard`` in
+an executable's ``link_flags`` or an OCaml library's ``c_library_flags``.

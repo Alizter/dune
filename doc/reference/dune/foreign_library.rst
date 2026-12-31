@@ -7,9 +7,9 @@ The ``foreign_library`` stanza builds an archive of foreign object files.
 You can package it with an OCaml library or link it into an OCaml executable.
 See :doc:`/reference/foreign-archives` for details and examples.
 
-The ``language``, ``names``, ``flags``, ``include_dirs``, and ``extra_deps``
-fields work as in :doc:`/reference/foreign-stubs`. You cannot use ``mode``
-in a ``foreign_library`` stanza.
+The ``language``, ``languages``, ``names``, ``flags``, ``include_dirs``, and
+``extra_deps`` fields work as in :doc:`/reference/foreign-stubs`. You cannot
+use ``mode`` in a ``foreign_library`` stanza.
 
 .. describe:: (archive_name <name>)
 
