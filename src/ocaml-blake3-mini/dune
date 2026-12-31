@@ -10,19 +10,14 @@
 ;; archive for the target platform.
 
 ;; 1. Unix x86-64 assembly
+;; Select by OS family, matching boot/duneboot.ml [keep_asm].
+;; Cygwin uses the portable C implementation.
 
 (foreign_library
  (enabled_if
   (and
    (= %{architecture} "amd64")
-   (or
-    (= %{system} "linux")
-    (= %{system} "macosx")
-    (= %{system} "beos")
-    (= %{system} "freebsd")
-    (= %{system} "openbsd")
-    (= %{system} "netbsd")
-    (= %{system} "dragonfly"))))
+   (= %{os_type} "Unix")))
  (archive_name blake3)
  (languages c asm)
  (names
@@ -41,7 +36,6 @@
   (and
    (= %{architecture} "amd64")
    (= %{os_type} "Win32")
-   (= %{system} "mingw64")
    (<> %{ocaml-config:ccomp_type} "msvc")))
  (archive_name blake3)
  (languages c asm)
@@ -90,24 +84,11 @@
 (foreign_library
  (enabled_if
   (and
-   (not
-    (and
-     (= %{architecture} "amd64")
-     (or
-      (= %{os_type} "Win32")
-      (= %{system} "win64")
-      (= %{system} "mingw64")
-      (= %{system} "linux")
-      (= %{system} "macosx")
-      (= %{system} "beos")
-      (= %{system} "freebsd")
-      (= %{system} "openbsd")
-      (= %{system} "netbsd")
-      (= %{system} "dragonfly"))))
-   (not
-    (or
-     (= %{architecture} "arm64")
-     (= %{architecture} "aarch64")))))
+   (or
+    (<> %{architecture} "amd64")
+    (= %{os_type} "Cygwin"))
+   (<> %{architecture} "arm64")
+   (<> %{architecture} "aarch64")))
  (archive_name blake3)
  (language c)
  (flags
