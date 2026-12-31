@@ -120,7 +120,7 @@ module Stubs = struct
 
   type t =
     { loc : Loc.t
-    ; language : Foreign_language.t
+    ; languages : Foreign_language.t Nonempty_list.t
     ; names : Ordered_set_lang.t
     ; mode : Mode.Select.t
     ; flags : Ordered_set_lang.Unexpanded.t
@@ -129,7 +129,14 @@ module Stubs = struct
     }
 
   let make ~loc ~language ~names ~flags =
-    { loc; language; names; flags; include_dirs = []; extra_deps = []; mode = All }
+    { loc
+    ; languages = [ language ]
+    ; names
+    ; flags
+    ; include_dirs = []
+    ; extra_deps = []
+    ; mode = All
+    }
   ;;
 
   let syntax =
@@ -182,7 +189,7 @@ module Stubs = struct
       | _ -> ()
     in
     let mode = Mode.Select.of_option mode in
-    { loc; language; names; mode; flags; include_dirs; extra_deps }
+    { loc; languages = [ language ]; names; mode; flags; include_dirs; extra_deps }
   ;;
 
   let decode = Dune_lang.Decoder.fields @@ decode_stubs ~for_library:false
