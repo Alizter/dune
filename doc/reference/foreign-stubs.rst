@@ -23,18 +23,27 @@ except ``mode``.
 
 .. describe:: (language <language>)
 
-   Selects the source language. This field is required. Use ``c`` for C
-   (``.c``) or ``cxx`` for C++ (``.cpp``, ``.cc``, or ``.cxx``).
+   Selects the source language. Use ``c`` for C (``.c``) or ``cxx`` for C++
+   (``.cpp``, ``.cc``, or ``.cxx``). Before Dune 3.27 this field is required.
 
    Since Dune 3.26, ``asm`` selects assembly sources (``.s``, ``.S``, or
    ``.asm``). Dune compiles them using the C compiler driver or, on MSVC
    x86-64, ``ml64``.
 
+   Since Dune 3.27, if you omit ``language``, Dune infers each source's
+   language from its extension. For example, ``(foreign_stubs (names a b))``
+   can select ``a.c`` and ``b.cpp``. The search includes assembly sources.
+   If both ``a.c`` and ``a.s`` exist, specify a language to disambiguate.
+
+   With :doc:`dune-project/use_standard_c_and_cxx_flags` enabled, inferred
+   stubs request C++ linker defaults only if a selected source is C++.
+
 .. describe:: (names <names>)
 
    Selects the source files to compile. Omit directories and file extensions.
    This field uses the :doc:`ordered-set-language`. The ``:standard`` set
-   contains the names of all source files whose extensions match ``language``.
+   contains the names of all source files whose extensions match ``language``,
+   or all supported source files when Dune infers the language.
 
    Dune searches the current directory and any subdirectories included by
    :doc:`dune/include_subdirs`. If multiple files map to the same object
