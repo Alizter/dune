@@ -21,7 +21,7 @@ Older projects require the singular language field.
   File "dune", line 1, characters 0-38:
   1 | (foreign_library (archive_name mixed))
       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  Error: fields language, languages are all missing (exactly one is needed)
+  Error: Field "language" is missing
   [1]
 
 Language lists are nonempty and mutually exclusive with language.

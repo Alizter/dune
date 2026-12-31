@@ -162,11 +162,15 @@ module Stubs = struct
     let* loc = loc in
     let+ loc_archive_name, archive_name = located (field_o "archive_name" string)
     and+ languages =
-      fields_mutually_exclusive
-        [ ("language", decode_lang >>| fun language -> Nonempty_list.[ language ])
-        ; ( "languages"
-          , Dune_lang.Syntax.since Stanza.syntax (3, 27) >>> repeat1 decode_lang )
-        ]
+      let* version = Dune_lang.Syntax.get_exn Stanza.syntax in
+      let language = decode_lang >>| fun language -> Nonempty_list.[ language ] in
+      if version < (3, 27)
+      then
+        let* _ = field_o "languages" (Dune_lang.Syntax.since Stanza.syntax (3, 27)) in
+        field "language" language
+      else
+        fields_mutually_exclusive
+          [ "language", language; "languages", repeat1 decode_lang ]
     and+ names = Ordered_set_lang.field "names"
     and+ loc_mode, mode =
       located (field_o "mode" (Dune_lang.Syntax.since syntax (0, 1) >>> Mode.decode))
