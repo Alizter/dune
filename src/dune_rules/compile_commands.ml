@@ -92,6 +92,11 @@ let build_asm_command ~sctx ~dir ~expander ~loc (src : Foreign.Source.t) ~ext_ob
     |> Action_builder.of_memo
     >>| fst
     >>| Appendable_list.to_list
+  and+ program = Super_context.resolve_program ~loc:(Some loc) ~dir sctx assembler in
+  let assembler =
+    match program with
+    | Ok path -> Path.to_absolute_filename path
+    | Error _ -> assembler
   in
   { directory
   ; file = Path.reach src ~from:directory |> Path.Local.of_string

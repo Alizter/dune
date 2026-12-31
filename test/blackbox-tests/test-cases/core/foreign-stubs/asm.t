@@ -212,7 +212,7 @@ Dune must invoke ml64 with MASM options, not the C compiler.
   $ dune build compile_commands.json
   $ jq -c '.[] | .file, .arguments' compile_commands.json
   "hello world.asm"
-  ["ml64","/nologo","/quiet","/Fohello world.obj","/DASM_TEXT=hello world","/c","hello world.asm"]
+  ["$TESTCASE_ROOT/msvc/ml64","/nologo","/quiet","/Fohello world.obj","/DASM_TEXT=hello world","/c","hello world.asm"]
   $ test ! -e '_build/default/hello world.obj'
   $ dune build '"hello world.obj"'
   $ cat '_build/default/hello world.obj'
@@ -231,7 +231,7 @@ on the editor's PATH.
   $ echo '(env (_ (binaries (c-compiler as ml64))))' >> dune
   $ dune build compile_commands.json
   $ jq -r '.[0].arguments[0]' compile_commands.json
-  ml64
+  $TESTCASE_ROOT/msvc/_build/default/.bin/ml64
   $ mv dune.orig dune
 
 MinGW still uses the C compiler driver, despite targeting Windows.
