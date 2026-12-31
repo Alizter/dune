@@ -224,6 +224,16 @@ Dune must invoke ml64 with MASM options, not the C compiler.
   /c
   hello world.asm
 
+The database should use the same local assembler as the build, not the one
+on the editor's PATH.
+
+  $ cp dune dune.orig
+  $ echo '(env (_ (binaries (c-compiler as ml64))))' >> dune
+  $ dune build compile_commands.json
+  $ jq -r '.[0].arguments[0]' compile_commands.json
+  ml64
+  $ mv dune.orig dune
+
 MinGW still uses the C compiler driver, despite targeting Windows.
 
   $ sed \
