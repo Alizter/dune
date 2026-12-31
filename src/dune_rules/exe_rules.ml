@@ -88,7 +88,7 @@ let programs ~modules ~(exes : Executables.t) =
       User_error.raise ~loc [ msg ])
 ;;
 
-let o_files
+let o_files_and_cxx
       sctx
       ~dir
       ~expander
@@ -98,7 +98,7 @@ let o_files
       ~requires_compile
   =
   if not (Executables.has_foreign exes)
-  then Memo.return @@ Mode.Map.empty
+  then Memo.return (Mode.Map.empty, false)
   else (
     let has_foreign_stubs = not (List.is_empty exes.buildable.foreign_stubs) in
     let what = if has_foreign_stubs then "stubs" else "archives" in
@@ -144,7 +144,8 @@ let o_files
         ~foreign_sources
     in
     (* [extra_o_files] are not mode-dependent *)
-    Mode.Map.Multi.add_all o_files All extra_o_files)
+    let has_cxx = Executables.has_foreign_cxx exes in
+    Mode.Map.Multi.add_all o_files All extra_o_files, has_cxx)
 ;;
 
 let for_ = Compilation_mode.Ocaml
@@ -253,13 +254,23 @@ let executables_rules
           ~expander
           exes.link_deps
       in
+      let* o_files, has_cxx =
+        o_files_and_cxx
+          sctx
+          ~dir
+          ~expander
+          ~exes
+          ~linkages
+          ~dir_contents
+          ~requires_compile
+      in
       let link_args : Command.Args.without_targets Command.Args.t Action_builder.t =
         Command.Args.S
           [ Dyn
               (let open Action_builder.O in
                let use_standard_cxx_flags =
                  match Dune_project.use_standard_c_and_cxx_flags project with
-                 | Some true -> Buildable.has_foreign_cxx exes.buildable
+                 | Some true -> has_cxx
                  | _ -> false
                in
                Ocaml_flags_db.link_flags sctx ~dir exes.link_flags
@@ -287,9 +298,6 @@ let executables_rules
                Command.Args.As args)
           ]
         |> Action_builder.return
-      in
-      let* o_files =
-        o_files sctx ~dir ~expander ~exes ~linkages ~dir_contents ~requires_compile
       in
       let* () =
         Mode.Map.Multi.to_flat_list o_files
