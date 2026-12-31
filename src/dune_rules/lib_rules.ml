@@ -625,7 +625,13 @@ let library_rules (lib : Library.t) ~cctx ~source_modules ~dir_contents ~compile
     Memo.when_
       (not (Library.is_virtual lib))
       (fun () ->
-         let has_cxx = Library.has_foreign_cxx lib in
+         let has_cxx =
+           Library.has_foreign_cxx lib
+           || Option.value_map
+                foreign_sources
+                ~default:false
+                ~f:Foreign.Sources.has_cxx_sources
+         in
          setup_build_archives lib ~lib_info ~top_sorted_modules ~cctx ~expander ~has_cxx)
   and+ () =
     Memo.Option.iter foreign_sources ~f:(fun foreign_sources ->

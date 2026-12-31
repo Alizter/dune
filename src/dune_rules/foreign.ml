@@ -120,7 +120,7 @@ module Stubs = struct
 
   type t =
     { loc : Loc.t
-    ; languages : Foreign_language.t Nonempty_list.t
+    ; languages : Foreign_language.t Nonempty_list.t option
     ; names : Ordered_set_lang.t
     ; mode : Mode.Select.t
     ; flags : Ordered_set_lang.Unexpanded.t
@@ -130,7 +130,7 @@ module Stubs = struct
 
   let make ~loc ~language ~names ~flags =
     { loc
-    ; languages = [ language ]
+    ; languages = Some [ language ]
     ; names
     ; flags
     ; include_dirs = []
@@ -165,9 +165,8 @@ module Stubs = struct
       let* version = Dune_lang.Syntax.get_exn Stanza.syntax in
       let language = decode_lang >>| fun l -> Nonempty_list.[ l ] in
       if version < (3, 27)
-      then field "language" language
-      else
-        field "language" language ~default:Nonempty_list.[ Foreign_language.C; Cxx; Asm ]
+      then field "language" language >>| Option.some
+      else field_o "language" language
     and+ names = Ordered_set_lang.field "names"
     and+ loc_mode, mode =
       located (field_o "mode" (Dune_lang.Syntax.since syntax (0, 1) >>> Mode.decode))

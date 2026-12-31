@@ -92,7 +92,7 @@ module Stubs : sig
 
   type t =
     { loc : Loc.t
-    ; languages : Foreign_language.t Nonempty_list.t
+    ; languages : Foreign_language.t Nonempty_list.t option
     ; names : Ordered_set_lang.t
     ; mode : Mode.Select.t
     ; flags : Ordered_set_lang.Unexpanded.t

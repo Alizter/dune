@@ -144,7 +144,9 @@ let o_files_and_cxx
         ~foreign_sources
     in
     (* [extra_o_files] are not mode-dependent *)
-    let has_cxx = Executables.has_foreign_cxx exes in
+    let has_cxx =
+      Executables.has_foreign_cxx exes || Foreign.Sources.has_cxx_sources foreign_sources
+    in
     Mode.Map.Multi.add_all o_files All extra_o_files, has_cxx)
 ;;
 

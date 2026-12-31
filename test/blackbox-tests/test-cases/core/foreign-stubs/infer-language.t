@@ -137,5 +137,4 @@ Inferring C-only stubs should not add C++ linker flags to either target.
   $ sed 's/(language c) //g' dune > inferred.dune
   $ mv inferred.dune dune
   $ linker_flags > inferred
-  $ cmp -s explicit inferred
-  [1]
+  $ diff -u explicit inferred

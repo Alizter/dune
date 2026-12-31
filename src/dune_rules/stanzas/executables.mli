@@ -60,7 +60,7 @@ include Stanza.S with type t := t
 (** Check if the executables have any foreign stubs or archives. *)
 val has_foreign : t -> bool
 
-(** Check if the executables have any c++ foreign stubs. *)
+(** Whether any foreign stubs explicitly select C++. *)
 val has_foreign_cxx : t -> bool
 
 val exe_target : t -> Exe_target.t
