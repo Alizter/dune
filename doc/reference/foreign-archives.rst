@@ -54,3 +54,23 @@ As in the :doc:`dune/library` stanza, you can replace ``true`` in
 ``enabled_if`` with a condition. To read object names from a file instead
 of listing ``obj1`` directly, use the :doc:`/reference/ordered-set-language`
 form ``(extra_objects (:include objects))``, where ``objects`` is the file.
+
+Since Dune 3.27, a single archive can contain sources in multiple languages by
+using ``languages`` instead of ``language``:
+
+.. code:: dune
+
+   (foreign_library
+    (archive_name mixed)
+    (languages c cxx)
+    (names c_part cpp_part))
+
+This compiles ``c_part.c`` as C and ``cpp_part.cpp`` as C++, packaging both
+objects into the ``mixed`` archive. Link it using ``(foreign_archives mixed)``.
+Source selection and compilation flags follow the same rules as for mixed
+:doc:`foreign-stubs`.
+
+When linking a static archive, ``foreign_archives`` does not add the C++
+runtime to the final link. If the archive needs it, supply the appropriate
+runtime flags in the executable's ``link_flags`` or the OCaml library's
+``c_library_flags``.

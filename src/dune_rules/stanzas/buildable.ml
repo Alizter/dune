@@ -227,7 +227,8 @@ let has_foreign t =
 
 let has_foreign_cxx t =
   List.exists
-    ~f:(fun stub -> Foreign_language.(equal Cxx stub.Foreign.Stubs.language))
+    ~f:(fun { Foreign.Stubs.languages; _ } ->
+      List.mem (Nonempty_list.to_list languages) Cxx ~equal:Foreign_language.equal)
     t.foreign_stubs
 ;;
 
