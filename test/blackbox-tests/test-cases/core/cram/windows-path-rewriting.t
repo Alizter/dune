@@ -1,60 +1,79 @@
-Test that cram path rewriting handles Windows-style paths.
-
-On Windows, paths like C:\ocaml\lib contain colons that conflict with
-BUILD_PATH_PREFIX_MAP's use of colon as an entry separator. Additionally,
-Windows absolute paths (e.g. C:\foo) need to be matched by the path regex
-whatever separator style the tested program uses: backslashes, forward
-slashes, a mix of both, or escaped backslashes (e.g. in JSON output).
+Cram path rewriting should work with the shell and native Windows spellings
+of a path, including mixed separators and escaped backslashes.
 
 See https://github.com/ocaml/dune/issues/4017
 and https://github.com/ocaml/dune/issues/4018
 and https://github.com/ocaml/dune/issues/10176
 
-CR-soon Alizter: this is wrong, the paths should be rewritten. Adding a
-native Windows path with a drive letter colon to the map crashes the
-decoder with an internal error, output whose separators do not match the
-mapped root exactly (e.g. escaped backslashes in JSON) is not rewritten,
-and malformed maps are reported as internal errors instead of user errors.
-
   $ make_dune_project 3.23
 
-A native Windows path with a drive letter colon crashes the decoder
-(issue #10176):
+A drive letter colon in a map supplied by the test must be escaped according
+to the BUILD_PATH_PREFIX_MAP specification, as must '%' and '='.
 
-  $ cat >t1.t <<'EOF'
+  $ cat >t1.t <<'TEST'
   >   $ native_root=$(cygpath -m /)
-  >   $ export BUILD_PATH_PREFIX_MAP="/NATIVEPATH=$native_root:$BUILD_PATH_PREFIX_MAP"
-  >   $ echo "path is $native_root/something"
-  >   path is /NATIVEPATH/something
-  > EOF
+  >   $ encoded=$(printf '%s' "$native_root" | sed -e 's/%/%#/g' -e 's/=/%+/g' -e 's/:/%./g')
+  >   $ export BUILD_PATH_PREFIX_MAP="/NATIVEPATH=$encoded:$BUILD_PATH_PREFIX_MAP"
+  >   $ printf '%s/something\n' "$native_root"
+  >   /NATIVEPATH/something
+  > TEST
+  $ dune runtest t1.t
 
-  $ dune runtest t1.t > t1.out 2>&1
-  [1]
-  $ grep -c "Cannot decode build prefix map" t1.out
-  1
+The test root and temporary directory have both native and shell spellings.
 
-Output containing escaped backslashes (JSON) is not rewritten to
-$TESTCASE_ROOT (issue #4017):
-
-  $ cat >t2.t <<'EOF'
-  >   $ printf '{"file": "%s\\\\file.ml"}\n' "$(cygpath -w "$PWD")"
+  $ mkdir t2.t
+  $ cat >t2.t/run.t <<'TEST'
+  >   $ pwd -P
+  >   $TESTCASE_ROOT
+  >   $ native=$(cygpath -w "$PWD")
+  >   $ printf '%s\\file.ml\n' "$native"
+  >   $TESTCASE_ROOT/file.ml
+  >   $ printf '%s/file.ml\n' "$(cygpath -m "$PWD")"
+  >   $TESTCASE_ROOT/file.ml
+  >   $ mixed=$(printf '%s' "$native" | sed 's/\\/\//')
+  >   $ printf '%s/file.ml\n' "$mixed"
+  >   $TESTCASE_ROOT/file.ml
+  >   $ escaped=$(printf '%s' "$native" | sed 's/\\/\\\\/g')
+  >   $ printf '{"file": "%s\\\\file.ml"}\n' "$escaped"
   >   {"file": "$TESTCASE_ROOT/file.ml"}
-  > EOF
+  >   $ printf '%s/file and %s/other\n' "$native" "$PWD"
+  >   $TESTCASE_ROOT/file and $TESTCASE_ROOT/other
+  >   $ cygpath -u "$TEMP"
+  >   $TMPDIR
+  >   $ cygpath -w "$TEMP"
+  >   $TMPDIR
+  > TEST
+  $ dune runtest t2.t
 
-  $ dune runtest t2.t > t2.out 2>&1
-  [1]
-  $ grep -c 'File "t2.t"' t2.out
-  1
+Native Windows sources supplied by the test are matched independently of
+the drive letter's case, the separator spelling and extended path syntax.
+The longest match still respects map precedence.
 
-A malformed map is reported as an internal error instead of a user error:
+  $ cat >t3.t <<'TEST'
+  >   $ export BUILD_PATH_PREFIX_MAP='LOW=C%./fake path/child:ROOT=C%./fake path:EXT=//?/C%./other path:UNC=//server/share:'"$BUILD_PATH_PREFIX_MAP"
+  >   $ printf '%s\n' 'c:\fake path\child\file' 'C:\\fake path\\file' '\\?\C:\other path\file' '\\\\?\\C:\\other path\\file' '\\server\share\file' '\\\\server\\share\\file' 'arbitrary\backslash'
+  >   ROOT/child/file
+  >   ROOT/file
+  >   EXT/file
+  >   EXT/file
+  >   UNC/file
+  >   UNC/file
+  >   arbitrary\backslash
+  > TEST
+  $ dune runtest t3.t
 
-  $ cat >bad.t <<'EOF'
+A malformed user-supplied map should fail cleanly rather than report an
+internal Dune error.
+
+  $ cat >bad.t <<'TEST'
   >   $ export BUILD_PATH_PREFIX_MAP=":/NOEQUALS"
   >   $ echo ok
   >   ok
-  > EOF
-
+  > TEST
   $ dune runtest bad.t > bad.out 2>&1
   [1]
-  $ grep -c "Cannot decode build prefix map" bad.out
+  $ grep -c "Invalid BUILD_PATH_PREFIX_MAP" bad.out
   1
+  $ grep -ci "internal error" bad.out
+  0
+  [1]

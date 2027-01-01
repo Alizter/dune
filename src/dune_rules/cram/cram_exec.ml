@@ -4,7 +4,7 @@ open Import
    are a real windows program we need to pass the path through [cygpath] *)
 let translate_path_for_sh =
   if not Sys.win32
-  then fun fn -> Fiber.return (Path.to_absolute_filename fn)
+  then Fiber.return
   else
     fun fn ->
       let cygpath =
@@ -18,7 +18,7 @@ let translate_path_for_sh =
           ~display:Quiet
           Strict
           cygpath
-          [ Path.to_absolute_filename fn ]
+          [ fn ]
 ;;
 
 (* Quote a filename for sh, independently of whether we are on Windows or Unix.
@@ -131,14 +131,14 @@ let fprln oc fmt = Printf.fprintf oc (fmt ^^ "\n")
    {v cat <<"EOF_<n>" <data> EOF_<n> v}
 
    choosing [<n>] such that [CRAM_EOF_<n>] doesn't appear in [<data>]. *)
-let cat_eof ~dest oc lines =
+let cat_eof ~quoted_dest oc lines =
   let prln fmt = fprln oc fmt in
   let rec loop n =
     let sentinel = if n = 0 then "EOF" else sprintf "EOF%d" n in
     if List.mem lines sentinel ~equal:String.equal then loop (n + 1) else sentinel
   in
   let sentinel = loop 0 in
-  prln "cat >%s <<%S" (quote_for_sh (Path.to_absolute_filename dest)) sentinel;
+  prln "cat >%s <<%S" quoted_dest sentinel;
   List.iter lines ~f:(prln "%s");
   prln "%s" sentinel
 ;;
@@ -325,34 +325,97 @@ let line_number =
   seq [ set "123456789"; rep digit ]
 ;;
 
+(* A Windows absolute path can be printed using any combination of directory
+   separators, or with backslashes escaped (e.g. in JSON). Normalize only
+   native path prefixes, not arbitrary shell output. *)
+let native_windows_path path =
+  Sys.win32
+  && (String.starts_with path ~prefix:"//"
+      || (String.length path >= 3 && path.[1] = ':' && path.[2] = '/'))
+;;
+
+let normalize_prefix source =
+  if not Sys.win32
+  then source
+  else (
+    let path = String.map source ~f:(function '\\' -> '/' | c -> c) in
+    if native_windows_path path
+    then (
+      let drive = if String.starts_with path ~prefix:"//?/" then 4 else 0 in
+      if String.length path > drive + 1 && path.[drive + 1] = ':'
+      then
+        String.take path drive
+        ^ String.uppercase (String.sub path ~pos:drive ~len:1)
+        ^ String.drop path (drive + 1)
+      else path)
+    else source)
+;;
+
+let separator = Re.alt [ Re.str "\\\\"; Re.char '\\'; Re.char '/' ]
+
+let prefix_re source =
+  if native_windows_path source
+  then (
+    let components =
+      String.split source ~on:'/'
+      |> List.map ~f:(fun component ->
+        let re = Re.str component in
+        if String.length component = 2 && component.[1] = ':'
+        then Re.no_case re
+        else re)
+    in
+    Re.seq (List.intersperse components ~sep:separator))
+  else Re.str source
+;;
+
+let rewrite_prefixes map s =
+  let map =
+    List.map
+      map
+      ~f:
+        (Option.map ~f:(fun (pair : Build_path_prefix_map.pair) ->
+           { pair with source = normalize_prefix pair.source }))
+  in
+  (* Match longest first (including prefixes containing spaces), then apply
+     the map's own right-to-left precedence to that prefix. *)
+  let rules =
+    List.filter_map map ~f:(function
+      | None | Some { Build_path_prefix_map.source = ""; _ } -> None
+      | Some { source; target = _ } -> Some source)
+    |> List.sort_uniq ~compare:(fun a b ->
+      match Int.compare (String.length b) (String.length a) with
+      | Eq -> String.compare a b
+      | order -> order)
+    |> List.map ~f:(fun source ->
+      let replacement = Build_path_prefix_map.rewrite map source in
+      let re = prefix_re source in
+      let mark, re = Re.mark re in
+      if native_windows_path source && not (String.ends_with source ~suffix:"/")
+      then (
+        (* A separator immediately following the replaced prefix belongs to
+           the path too. Keep the rest of the output untouched. *)
+        let slash, sep = Re.mark separator in
+        mark, Some slash, replacement, Re.seq [ re; Re.opt sep ])
+      else mark, None, replacement, re)
+  in
+  match rules with
+  | [] -> s
+  | _ ->
+    let re = Re.compile (Re.alt (List.map rules ~f:(fun (_, _, _, re) -> re))) in
+    Re.replace re s ~f:(fun group ->
+      let _, slash, replacement, _ =
+        List.find_exn rules ~f:(fun (mark, _, _, _) -> Re.Mark.test group mark)
+      in
+      match slash with
+      | Some mark when Re.Mark.test group mark -> replacement ^ "/"
+      | _ -> replacement)
+;;
+
 let rewrite_paths ~build_path_prefix_map ~parent_script ~command_script s =
   match Build_path_prefix_map.decode_map build_path_prefix_map with
-  | Error msg ->
-    Code_error.raise
-      "Cannot decode build prefix map"
-      [ "build_path_prefix_map", String build_path_prefix_map; "msg", String msg ]
+  | Error msg -> User_error.raise [ Pp.textf "Invalid BUILD_PATH_PREFIX_MAP: %s" msg ]
   | Ok map ->
-    let s =
-      (* Match map sources literally, longest first, so spaced paths match. *)
-      match
-        (* Drop None and empty sources: [Re.str ""] would match everywhere. *)
-        List.filter_map map ~f:(function
-          | None | Some { Build_path_prefix_map.source = ""; _ } -> None
-          | Some { Build_path_prefix_map.source; target = _ } -> Some source)
-      with
-      | [] -> s
-      | sources ->
-        let abs_path_re =
-          sources
-          |> List.sort ~compare:(fun a b ->
-            Int.compare (String.length b) (String.length a))
-          |> List.map ~f:Re.str
-          |> Re.alt
-          |> Re.compile
-        in
-        Re.replace abs_path_re s ~f:(fun g ->
-          Build_path_prefix_map.rewrite map (Re.Group.get g 0))
-    in
+    let s = rewrite_prefixes map s in
     let error_msg =
       let open Re in
       let command_script = str (Path.to_absolute_filename command_script) in
@@ -491,42 +554,44 @@ let create_sh_script cram_stanzas ~temp_dir ~setup_scripts (shell : Cram_stanza.
   let file name = Path.relative temp_dir name in
   let open Fiber.O in
   let sh_path path =
-    let+ path = translate_path_for_sh path in
+    let+ path = translate_path_for_sh (Path.to_absolute_filename path) in
     quote_for_sh path
   in
+  (* All generated files share this directory. Translate it once, rather than
+     spawning cygpath for every file in every command. *)
+  let* shell_dir = translate_path_for_sh (Path.to_absolute_filename temp_dir) in
+  let file_sh name = quote_for_sh (shell_dir ^ "/" ^ name) in
   let metadata_file = file "cram.metadata" in
   let user_shell_time_file =
     match shell with
     | Sh -> None
     | Bash -> Some (file "time")
   in
-  let* user_shell_time_file_sh_path =
-    match user_shell_time_file with
-    | None -> Fiber.return None
-    | Some f ->
-      let+ file = sh_path f in
-      Some file
+  let user_shell_time_file_sh_path =
+    Option.map user_shell_time_file ~f:(fun _ -> file_sh "time")
   in
-  let* metadata_file_sh_path = sh_path metadata_file in
+  let metadata_file_sh_path = file_sh "cram.metadata" in
   let i = ref 0 in
   let loop block =
     match (block : _ Cram_lexer.block) with
-    | Comment _ as comment -> Fiber.return comment
+    | Comment _ as comment -> comment
     | Command lines ->
       incr i;
       let i = !i in
-      let file ~ext = file (sprintf "%d%s" i ext) in
+      let filename ext = sprintf "%d%s" i ext in
       (* Shell code written by the user might not be properly terminated. For
          instance the user might forgot to write [EOF] after a [cat <<EOF]. If
          we wrote this shell code directly in the main script, it would hide the
          rest of the script. So instead, we dump each user written shell phrase
          into a file and then source it in the main script. *)
-      let user_shell_code_file = file ~ext:".sh" in
-      let* user_shell_code_file_sh_path = sh_path user_shell_code_file in
-      cat_eof oc lines ~dest:user_shell_code_file;
+      let user_shell_code_name = filename ".sh" in
+      let user_shell_code_file = file user_shell_code_name in
+      let user_shell_code_file_sh_path = file_sh user_shell_code_name in
+      cat_eof oc lines ~quoted_dest:user_shell_code_file_sh_path;
       (* Where we store the output of shell code written by the user *)
-      let user_shell_code_output_file = file ~ext:".output" in
-      let+ user_shell_code_output_file_sh_path = sh_path user_shell_code_output_file in
+      let user_shell_code_output_name = filename ".output" in
+      let user_shell_code_output_file = file user_shell_code_output_name in
+      let user_shell_code_output_file_sh_path = file_sh user_shell_code_output_name in
       let build_path_prefix_map_var =
         Dune_util.Build_path_prefix_map._BUILD_PATH_PREFIX_MAP |> Env.Var.to_string
       in
@@ -574,22 +639,56 @@ let create_sh_script cram_stanzas ~temp_dir ~setup_scripts (shell : Cram_stanza.
   (match shell with
    | Sh -> ()
    | Bash -> fprln oc "%s" (Lazy.force timeformat));
-  let+ cram_to_output = Fiber.sequential_map ~f:loop cram_stanzas in
+  let cram_to_output = List.map cram_stanzas ~f:loop in
   let command_count = !i in
   let metadata_file = Option.some_if (command_count > 0) metadata_file in
-  { script; cram_to_output; metadata_file; time_file = user_shell_time_file }
+  Fiber.return { script; cram_to_output; metadata_file; time_file = user_shell_time_file }
+;;
+
+let remove_extended_windows_prefix path =
+  match String.drop_prefix path ~prefix:"\\\\?\\UNC\\" with
+  | Some path -> "\\\\" ^ path
+  | None -> String.drop_prefix_if_exists path ~prefix:"\\\\?\\"
+;;
+
+let path_spellings path =
+  let absolute = Path.to_absolute_filename path in
+  let paths =
+    match Unix.realpath absolute with
+    | physical -> [ absolute; physical ]
+    | exception Unix.Unix_error _ -> [ absolute ]
+  in
+  let dedup = List.sort_uniq ~compare:String.compare in
+  let open Fiber.O in
+  if Sys.win32
+  then (
+    (* [Unix.realpath] may return an extended DOS path, while sh reports a
+       Cygwin/MSYS path. Keep the original spellings and translate the normal
+       DOS forms using the same tool as the generated shell scripts. *)
+    let native_paths =
+      List.map paths ~f:(fun path ->
+        normalize_prefix (remove_extended_windows_prefix path))
+      |> dedup
+    in
+    let+ shell_paths = Fiber.sequential_map native_paths ~f:translate_path_for_sh in
+    dedup (paths @ native_paths @ shell_paths))
+  else Fiber.return (dedup paths)
 ;;
 
 let make_run_env env ~temp_dir ~cwd =
+  let open Fiber.O in
   let env = Env.add env ~var:Env.Var._LC_ALL ~value:"C" in
   let temp_dir = Path.relative temp_dir "tmp" in
+  let+ cwd_paths = path_spellings cwd
+  and+ tmp_paths = path_spellings temp_dir in
+  let rules target paths =
+    List.map paths ~f:(fun source -> Some { Build_path_prefix_map.source; target })
+  in
   let env =
     Dune_util.Build_path_prefix_map.extend_build_path_prefix_map
       env
       `New_rules_have_precedence
-      [ Some { source = Path.to_absolute_filename cwd; target = "$TESTCASE_ROOT" }
-      ; Some { source = Path.to_absolute_filename temp_dir; target = "$TMPDIR" }
-      ]
+      (rules "$TESTCASE_ROOT" cwd_paths @ rules "$TMPDIR" tmp_paths)
   in
   Env.add env ~var:Env.Var.temp_dir ~value:(Path.to_absolute_filename temp_dir)
 ;;
@@ -703,7 +802,7 @@ let run_cram_test
   =
   let open Fiber.O in
   let* sh_script = create_sh_script cram_stanzas ~temp_dir ~setup_scripts shell in
-  let env = make_run_env env ~temp_dir ~cwd in
+  let* env = make_run_env env ~temp_dir ~cwd in
   let open Fiber.O in
   let sh =
     match
@@ -863,7 +962,7 @@ module Run = struct
       }
 
     let name = "cram-run"
-    let version = 8
+    let version = 9
     let runs_process = true
     let can_run_in_action_runner = true
 
@@ -1011,7 +1110,7 @@ module Action = struct
     type ('path, _) t = 'path
 
     let name = "cram"
-    let version = 3
+    let version = 4
     let runs_process = true
     let can_run_in_action_runner = true
     let bimap path f _ = f path
