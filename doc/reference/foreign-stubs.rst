@@ -24,8 +24,7 @@ except ``mode``.
 .. describe:: (language <language>)
 
    Selects the source language. Use ``c`` for C (``.c``) or ``cxx`` for C++
-   (``.cpp``, ``.cc``, or ``.cxx``). This field is required unless you use
-   ``languages`` instead.
+   (``.cpp``, ``.cc``, or ``.cxx``). Before Dune 3.27 this field is required.
 
    Since Dune 3.26, ``asm`` selects assembly sources (``.s``, ``.S``, or
    ``.asm``). Dune compiles them using the C compiler driver or, on MSVC
@@ -36,8 +35,12 @@ except ``mode``.
    .. versionadded:: 3.27
 
    Selects a nonempty list of source languages, such as ``(languages c cxx)``.
-   It accepts the same values as ``language``. Specify exactly one of
-   ``language`` and ``languages``.
+   It accepts the same values as ``language``. You cannot specify both fields.
+
+   Since Dune 3.27, if you omit both fields, Dune infers each source's
+   language from its extension. For example, ``(foreign_stubs (names a b))``
+   can select ``a.c`` and ``b.cpp``. The search includes assembly sources.
+   If both ``a.c`` and ``a.s`` exist, specify a language to disambiguate.
 
 .. describe:: (names <names>)
 

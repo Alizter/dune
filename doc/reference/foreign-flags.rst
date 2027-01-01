@@ -88,5 +88,7 @@ compilation flags within the same language.
 Compilation flags do not set linker flags. With
 :doc:`dune-project/use_standard_c_and_cxx_flags` enabled, listing ``cxx`` in
 ``foreign_stubs`` also requests the usual C++ runtime linker defaults, even if
-``names`` selects no C++ sources. These defaults are part of ``:standard`` in
-an executable's ``link_flags`` or an OCaml library's ``c_library_flags``.
+``names`` selects no C++ sources. When Dune infers the languages instead, it
+requests those defaults only if it finds a C++ source among the selected
+stubs. These defaults are part of ``:standard`` in an executable's
+``link_flags`` or an OCaml library's ``c_library_flags``.

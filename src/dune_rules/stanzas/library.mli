@@ -50,7 +50,7 @@ val package : t -> Package.t option
 (** Check if the library has any foreign stubs or archives. *)
 val has_foreign : t -> bool
 
-(** Check if the library has any c++ foreign stubs. *)
+(** Whether any foreign stubs explicitly select C++. *)
 val has_foreign_cxx : t -> bool
 
 (** The foreign stubs archive. *)

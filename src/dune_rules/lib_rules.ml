@@ -49,6 +49,7 @@ let build_lib
       ~dir
       ~(mode : Mode.t)
       ~cm_files
+      ~has_cxx
   =
   let ctx = Super_context.context sctx in
   let* ocaml = Context.ocaml ctx in
@@ -83,7 +84,7 @@ let build_lib
            sctx
            expander
            ~dir
-           ~has_cxx:(fun () -> Buildable.has_foreign_cxx lib.buildable)
+           ~has_cxx:(fun () -> has_cxx)
            lib.c_library_flags
          >>| map_cclibs)
     ; Command.Args.dyn
@@ -284,13 +285,17 @@ let foreign_rules (library : Foreign_library.t) ~sctx ~expander ~dir ~dir_conten
 ;;
 
 (* Build a required set of archives for an OCaml library. *)
-let build_stubs lib ~cctx ~dir ~expander ~requires ~dir_contents ~vlib_stubs_o_files =
+let build_stubs
+      (lib : Library.t)
+      ~cctx
+      ~dir
+      ~expander
+      ~requires
+      ~dir_contents
+      ~vlib_stubs_o_files
+      ~foreign_sources
+  =
   let sctx = Compilation_context.super_context cctx in
-  let* foreign_sources =
-    let+ foreign_sources = Dir_contents.foreign_sources dir_contents in
-    let name = Library.best_name lib in
-    Foreign_sources.for_lib foreign_sources ~name
-  in
   let* o_files =
     Foreign_rules.build_o_files
       ~sctx
@@ -408,7 +413,14 @@ let iter_modes_concurrently (t : _ Ocaml.Mode.Dict.t) ~(f : Ocaml.Mode.t -> unit
   ()
 ;;
 
-let setup_build_archives (lib : Library.t) ~top_sorted_modules ~cctx ~expander ~lib_info =
+let setup_build_archives
+      (lib : Library.t)
+      ~top_sorted_modules
+      ~cctx
+      ~expander
+      ~lib_info
+      ~has_cxx
+  =
   let obj_dir = Compilation_context.obj_dir cctx in
   let flags = Compilation_context.flags cctx in
   let modules = Compilation_context.modules cctx in
@@ -466,7 +478,16 @@ let setup_build_archives (lib : Library.t) ~top_sorted_modules ~cctx ~expander ~
         modes
         ~f:
           (iter_modes_concurrently ~f:(fun mode ->
-             build_lib lib ~native_archives ~dir ~sctx ~expander ~flags ~mode ~cm_files))
+             build_lib
+               lib
+               ~native_archives
+               ~dir
+               ~sctx
+               ~expander
+               ~flags
+               ~mode
+               ~cm_files
+               ~has_cxx))
   in
   Memo.Option.iter modes ~f:(fun modes ->
     Memo.when_
@@ -592,24 +613,38 @@ let library_rules (lib : Library.t) ~cctx ~source_modules ~dir_contents ~compile
       ~dir
       ~lib_config
   in
+  let vlib_stubs_o_files = Virtual_rules.stubs_o_files implements in
+  let* foreign_sources =
+    if Library.has_foreign lib || List.is_non_empty vlib_stubs_o_files
+    then
+      let+ sources = Dir_contents.foreign_sources dir_contents in
+      Some (Foreign_sources.for_lib sources ~name:(Library.best_name lib))
+    else Memo.return None
+  in
   let+ () =
     Memo.when_
       (not (Library.is_virtual lib))
-      (fun () -> setup_build_archives lib ~lib_info ~top_sorted_modules ~cctx ~expander)
-  and+ () =
-    let vlib_stubs_o_files = Virtual_rules.stubs_o_files implements in
-    Memo.when_
-      (Library.has_foreign lib || List.is_non_empty vlib_stubs_o_files)
       (fun () ->
-         let* requires_compile = Compilation_context.requires_compile cctx in
-         build_stubs
-           lib
-           ~cctx
-           ~dir
-           ~expander
-           ~requires:requires_compile
-           ~dir_contents
-           ~vlib_stubs_o_files)
+         let has_cxx =
+           Library.has_foreign_cxx lib
+           || Option.value_map
+                foreign_sources
+                ~default:false
+                ~f:Foreign.Sources.has_cxx_sources
+         in
+         setup_build_archives lib ~lib_info ~top_sorted_modules ~cctx ~expander ~has_cxx)
+  and+ () =
+    Memo.Option.iter foreign_sources ~f:(fun foreign_sources ->
+      let* requires_compile = Compilation_context.requires_compile cctx in
+      build_stubs
+        lib
+        ~cctx
+        ~dir
+        ~expander
+        ~requires:requires_compile
+        ~dir_contents
+        ~foreign_sources
+        ~vlib_stubs_o_files)
   and+ () =
     let source_modules =
       Modules.fold_user_written source_modules ~init:[] ~f:(fun m acc -> m :: acc)
