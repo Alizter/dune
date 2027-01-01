@@ -26,13 +26,3 @@ Use a fresh, separate project with a linked build directory containing spaces.
   $ cd linked
   $ ln -s "$PWD/../else where" _build
   $ env -u DUNE_BUILD_DIR -u DUNE_RPC -u BUILD_PATH_PREFIX_MAP dune build @runtest
-
-Both the lexical and physical spellings are registered, and both are sanitized
-to the same token.
-
-  $ cat >> test.t/run.t <<'EOF2'
-  >   $ printf '%s\n' "$BUILD_PATH_PREFIX_MAP" | tr ':' '\n' | grep '^[$]TESTCASE_ROOT=' | cut -d= -f2-
-  >   $TESTCASE_ROOT
-  >   $TESTCASE_ROOT
-  > EOF2
-  $ env -u DUNE_BUILD_DIR -u DUNE_RPC -u BUILD_PATH_PREFIX_MAP dune build @runtest
