@@ -1,5 +1,5 @@
 A valid symlink target that later becomes dangling when its referent is removed
-breaks incremental builds when that path is replaced by a source directory.
+must not block incremental builds when that path is replaced by a source directory.
 
   $ make_dune_project 3.24
 
@@ -13,6 +13,9 @@ breaks incremental builds when that path is replaced by a source directory.
   > EOF
 
   $ dune build sub
+  $ test -L _build/default/sub
+  $ cat _build/default/sub
+  a
 
 Remove `other/a` and build `other/b` so `_build/default/other/a` is cleaned up
 and `_build/default/sub` becomes a dangling symlink; then replace the rule with
@@ -20,21 +23,42 @@ a source directory `sub/`:
 
   $ rm other/a dune
   $ echo b > other/b
-  $ mkdir -p sub/a
+  $ mkdir sub
   $ echo x > sub/x
-  $ echo ax > sub/a/x
   $ dune build other/b
+  $ test -L _build/default/sub && test ! -e _build/default/sub
 
-CR: Building a file directly under `sub/` fails with `No such file or directory`:
+Building a file directly under sub/ replaces the dangling symlink with a
+real directory.
 
   $ dune build sub/x
-  Error: open(_build/default/sub/x): No such file or directory
-  [1]
+  $ test -d _build/default/sub && test ! -L _build/default/sub
+  $ cat _build/default/sub/x
+  x
 
-CR: Building a file in a nested subdirectory `sub/a/` crashes with an internal
-error:
+Repeat in an independent workspace, starting with a nested request so that
+the dangling ancestor has not already been cleaned up by an immediate build.
 
-  $ dune build sub/a/x 2>&1 | grep -E 'Internal error!|failed to create parent directory'
-  Internal error! Please report to https://github.com/ocaml/dune/issues,
-    ("failed to create parent directory", { t_s = "_build/default/sub/a" })
-  [1]
+  $ mkdir nested-case
+  $ cd nested-case
+  $ make_dune_project 3.24
+  $ mkdir other
+  $ echo a > other/a
+  $ cat > dune <<'EOF'
+  > (rule
+  >  (target sub)
+  >  (deps other/a)
+  >  (action (bash "ln -s other/a sub")))
+  > EOF
+  $ dune build sub
+  $ test -L _build/default/sub
+  $ rm other/a dune
+  $ echo b > other/b
+  $ mkdir -p sub/a
+  $ echo ax > sub/a/x
+  $ dune build other/b
+  $ test -L _build/default/sub && test ! -e _build/default/sub
+  $ dune build sub/a/x
+  $ test -d _build/default/sub && test ! -L _build/default/sub
+  $ cat _build/default/sub/a/x
+  ax

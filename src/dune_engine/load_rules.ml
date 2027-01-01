@@ -204,10 +204,28 @@ let rec remove_non_dir_ancestor path =
         ])
 ;;
 
+(* ENOENT can also mean that an ancestor is a dangling symlink. Only
+   remove such links on this path; live directory symlinks and genuinely
+   missing directories retain their existing behavior. *)
+let rec remove_dangling_symlink_ancestor path =
+  if not (Path.Build.is_root path)
+  then (
+    match Path.Untracked.lstat (Path.build path) with
+    | Error (Unix.ENOENT, _, _) ->
+      Option.iter (Path.Build.parent path) ~f:remove_dangling_symlink_ancestor
+    | Ok { st_kind = S_LNK; _ } ->
+      (match Path.Untracked.stat (Path.build path) with
+       | Error (Unix.ENOENT, _, _) -> remove_non_dir_ancestor path
+       | _ -> ())
+    | _ -> ())
+;;
+
 let readdir_build_dir_for_cleanup dir =
   match Path.Untracked.readdir_unsorted_with_kinds (Path.build dir) with
   | Ok files -> files
-  | Error (Unix.ENOENT, _, _) -> []
+  | Error (Unix.ENOENT, _, _) ->
+    remove_dangling_symlink_ancestor dir;
+    []
   | Error (Unix.ENOTDIR, _, _) ->
     remove_non_dir_ancestor dir;
     []
