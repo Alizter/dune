@@ -45,24 +45,57 @@ Here is the C file we will turn into assembly.
   > char *message() { return "Hello, world!\n"; };
   > EOF
 
-We can build the archive.
+Generating the compilation database does not build the assembly source or object.
+
+  $ dune build compile_commands.json
+  $ jq -c 'map(.file)' compile_commands.json
+  ["hello.s"]
+  $ test ! -e _build/default/hello.s
+  $ test ! -e _build/default/hello.o
+
+We can build the archive and capture the assembler arguments.
+
   $ dune build libmylib.a
+  $ dune trace cat | jq '
+  > include "dune";
+  > processes | select(.args | targets | any(endswith("/hello.o")))
+  > | .args.process_args' > assembler_args.json
 
 We test that the contents of the archive contain our message.
   $ nm _build/default/libmylib.a | grep message > /dev/null
 
-Assembly sources are not mistaken for C sources in the compilation database.
+Compare the database arguments with the actual assembler invocation.
 
   $ dune build @check
-  $ jq -c 'map(.file)' compile_commands.json
-  []
+  $ jq -s '.[0] == (.[1][0].arguments[1:])' \
+  >   assembler_args.json compile_commands.json
+  true
+
+Sources in subdirectories are relative to the recorded compilation directory.
+
+  $ mkdir -p nested/src
+  $ cp dune-project nested/
+  $ cat > nested/dune <<'EOF'
+  > (include_subdirs unqualified)
+  > (foreign_library
+  >  (archive_name nested)
+  >  (language asm)
+  >  (names part))
+  > EOF
+  $ touch nested/src/part.S
+  $ (cd nested && dune build compile_commands.json)
+  $ jq -c '.[] | .directory, .file, .arguments[1:]' nested/compile_commands.json
+  "$TESTCASE_ROOT/nested/_build/default"
+  "src/part.S"
+  ["-c","-o","part.o","src/part.S"]
+  $ test ! -e nested/_build/default/part.o
 
 Assembly flags support ordered-set includes and variable expansion.
 C/C++ flags do not leak into assembly compilation.
 
   $ mkdir flags
   $ cd flags
-  $ make_dune_project 3.26
+  $ cp ../dune-project .
   $ cat > flags.S <<'EOF'
   > #ifndef ASM_FLAG
   > #error assembly flags were ignored
@@ -88,6 +121,10 @@ C/C++ flags do not leak into assembly compilation.
   >  (flags :standard (:include asm_flags.sexp)
   >   -DASM_VALUE=%{env:ASM_VALUE=42}))
   > EOF
+  $ dune build compile_commands.json
+  $ jq -c 'map(.arguments[1:])' compile_commands.json
+  [["-c","-o","flags.o","-DASM_FLAG","-DASM_VALUE=42","flags.S"]]
+  $ test ! -e _build/default/flags.o
   $ dune build flags.o
 
 The same flags field works for assembly stubs.
@@ -130,6 +167,7 @@ Dune must invoke ml64 with MASM options, not the C compiler.
   $ mkdir msvc
   $ cd msvc
   $ make_dune_project 3.26
+  $ echo '(generate_compile_commands true)' >> dune-project
   $ actual_ocamlc=$(command -v ocamlc)
   $ cat > ocamlc-msvc <<EOF
   > #!/bin/sh
@@ -171,6 +209,11 @@ Dune must invoke ml64 with MASM options, not the C compiler.
   >  (flags :standard "/DASM_TEXT=hello world"))
   > EOF
   $ touch 'hello world.asm'
+  $ dune build compile_commands.json
+  $ jq -c '.[] | .file, .arguments' compile_commands.json
+  "hello world.asm"
+  ["$TESTCASE_ROOT/msvc/ml64","/nologo","/quiet","/Fohello world.obj","/DASM_TEXT=hello world","/c","hello world.asm"]
+  $ test ! -e '_build/default/hello world.obj'
   $ dune build '"hello world.obj"'
   $ cat '_build/default/hello world.obj'
   ml64
@@ -180,6 +223,16 @@ Dune must invoke ml64 with MASM options, not the C compiler.
   /DASM_TEXT=hello world
   /c
   hello world.asm
+
+The database should use the same local assembler as the build, not the one
+on the editor's PATH.
+
+  $ cp dune dune.orig
+  $ echo '(env (_ (binaries (c-compiler as ml64))))' >> dune
+  $ dune build compile_commands.json
+  $ jq -r '.[0].arguments[0]' compile_commands.json
+  $TESTCASE_ROOT/msvc/_build/default/.bin/ml64
+  $ mv dune.orig dune
 
 MinGW still uses the C compiler driver, despite targeting Windows.
 
@@ -194,6 +247,11 @@ MinGW still uses the C compiler driver, despite targeting Windows.
   $ mv 'hello world.asm' 'hello world.S'
   $ sed 's|/DASM_TEXT|-DASM_TEXT|' dune > dune.mingw
   $ mv dune.mingw dune
+  $ dune build compile_commands.json
+  $ jq -c '.[] | .file, .arguments' compile_commands.json
+  "hello world.S"
+  ["$TESTCASE_ROOT/msvc/c-compiler","-c","-o","hello world.o","-DASM_TEXT=hello world","hello world.S"]
+  $ test ! -e '_build/default/hello world.o'
   $ dune build '"hello world.o"'
   $ cat '_build/default/hello world.o'
   c-compiler
