@@ -28,7 +28,7 @@ type t =
 (** Check if the buildable has any foreign stubs or archives. *)
 val has_foreign : t -> bool
 
-(** Check if the buildable has any c++ foreign stubs. *)
+(** Whether any foreign stubs explicitly select C++. *)
 val has_foreign_cxx : t -> bool
 
 val has_mode_dependent_foreign_stubs : t -> bool

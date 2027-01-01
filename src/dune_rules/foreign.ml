@@ -120,7 +120,7 @@ module Stubs = struct
 
   type t =
     { loc : Loc.t
-    ; languages : Foreign_language.t Nonempty_list.t
+    ; languages : Foreign_language.t Nonempty_list.t option
     ; names : Ordered_set_lang.t
     ; mode : Mode.Select.t
     ; flags : Ordered_set_lang.Unexpanded.t
@@ -130,7 +130,7 @@ module Stubs = struct
 
   let make ~loc ~language ~names ~flags =
     { loc
-    ; languages = [ language ]
+    ; languages = Some [ language ]
     ; names
     ; flags
     ; include_dirs = []
@@ -162,15 +162,19 @@ module Stubs = struct
     let* loc = loc in
     let+ loc_archive_name, archive_name = located (field_o "archive_name" string)
     and+ languages =
-      let* version = Dune_lang.Syntax.get_exn Stanza.syntax in
-      let language = decode_lang >>| fun language -> Nonempty_list.[ language ] in
-      if version < (3, 27)
-      then
-        let* _ = field_o "languages" (Dune_lang.Syntax.since Stanza.syntax (3, 27)) in
-        field "language" language
-      else
+      let+ version = Dune_lang.Syntax.get_exn Stanza.syntax
+      and+ languages =
         fields_mutually_exclusive
-          [ "language", language; "languages", repeat1 decode_lang ]
+          ~default:None
+          [ ("language", decode_lang >>| fun l -> Some Nonempty_list.[ l ])
+          ; ( "languages"
+            , Dune_lang.Syntax.since Stanza.syntax (3, 27)
+              >>> repeat1 decode_lang
+              >>| Option.some )
+          ]
+      in
+      if version < (3, 27) && Option.is_none languages then field_missing loc "language";
+      languages
     and+ names = Ordered_set_lang.field "names"
     and+ loc_mode, mode =
       located (field_o "mode" (Dune_lang.Syntax.since syntax (0, 1) >>> Mode.decode))
