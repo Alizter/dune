@@ -26,9 +26,21 @@ Check that the second is still not built
 Clean before testing the second theory
   $ dune clean
 
-Next we build the doc for the second theory
-  $ dune build @B/doc
+For the second theory, build the LaTeX documentation from a clean build
+directory, so both aliases are exercised with cold dependencies.
+  $ dune build @B/doc-latex
 Check that the first theory doc is not built
+  $ ls _build/default/A
+  AA
+  AB
+Check that the second theory doc is built
+  $ ls _build/default/B/B.tex
+  B.b.tex
+  coqdoc.sty
+Reuse the compiled theories to check the HTML alias
+  $ test ! -e _build/default/B/B.html
+  $ dune build @B/doc
+Check that the first theory doc is still not built
   $ ls _build/default/A/
   AA
   AB
@@ -38,14 +50,3 @@ Check that the second theory doc is built
   coqdoc.css
   index.html
   toc.html
-Reuse the compiled theories to check the LaTeX alias
-  $ test ! -e _build/default/B/B.tex
-  $ dune build @B/doc-latex
-Check that the first theory doc is still not built
-  $ ls _build/default/A
-  AA
-  AB
-Check that the second theory doc is built
-  $ ls _build/default/B/B.tex
-  B.b.tex
-  coqdoc.sty
