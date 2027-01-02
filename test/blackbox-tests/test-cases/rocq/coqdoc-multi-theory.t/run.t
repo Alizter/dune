@@ -1,5 +1,4 @@
-HTML
-----
+Build the HTML and LaTeX documentation for each theory independently.
 
 First we build the doc alias for the first theory
   $ dune build @A/doc
@@ -13,7 +12,18 @@ The first theory doc is built
 Check that the second is not built
   $ ls _build/default/
   A
-Clean
+Reuse the compiled theory to check the LaTeX alias
+  $ test ! -e _build/default/A/A.tex
+  $ dune build @A/doc-latex
+  $ ls _build/default/A/A.tex
+  A.AA.aa.tex
+  A.AB.ab.tex
+  coqdoc.sty
+Check that the second is still not built
+  $ ls _build/default
+  A
+
+Clean before testing the second theory
   $ dune clean
 
 Next we build the doc for the second theory
@@ -28,29 +38,10 @@ Check that the second theory doc is built
   coqdoc.css
   index.html
   toc.html
-Clean
-  $ dune clean
-
-
-LaTeX
------
-
-Next we test the LaTeX targets in the same manner
-  $ dune build @A/doc-latex
-The first theory doc is built
-  $ ls _build/default/A/A.tex
-  A.AA.aa.tex
-  A.AB.ab.tex
-  coqdoc.sty
-Check that the second is not built
-  $ ls _build/default
-  A
-Clean
-  $ dune clean
-
-Next we build the doc for the second theory
+Reuse the compiled theories to check the LaTeX alias
+  $ test ! -e _build/default/B/B.tex
   $ dune build @B/doc-latex
-Check that the first theory doc is not built
+Check that the first theory doc is still not built
   $ ls _build/default/A
   AA
   AB
