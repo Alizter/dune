@@ -1,5 +1,6 @@
 ;; The workspace path tests exercise the native-enabled Rocq installation in
 ;; this shard as well as the ordinary one in the regular Rocq shard.
+
 (alias
  (name runtest)
  (enabled_if
