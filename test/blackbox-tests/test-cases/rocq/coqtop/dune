@@ -1,0 +1,13 @@
+(data_only_dirs coqtop-workspace-fixture)
+
+(cram
+ (alias coqtop-workspace)
+ (applies_to
+  coqtop-workspace-root.t
+  coqtop-workspace-dir1.t
+  coqtop-workspace-dir1-nested.t
+  coqtop-workspace-project.t
+  coqtop-workspace-project-dir2.t
+  coqtop-workspace-project-dir2-nested.t)
+ (deps
+  (source_tree coqtop-workspace-fixture)))
