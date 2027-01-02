@@ -1,0 +1,12 @@
+;; The workspace path tests exercise the native-enabled Rocq installation in
+;; this shard as well as the ordinary one in the regular Rocq shard.
+
+(alias
+ (name runtest)
+ (enabled_if
+  (and
+   (= %{env:DUNE_ROCQ_TEST=disable} enable)
+   (= %{env:DUNE_ROCQ_NATIVE_TEST=disable} enable)
+   (<> %{system} macosx)))
+ (deps
+  (alias ../../coqtop/coqtop-workspace)))
